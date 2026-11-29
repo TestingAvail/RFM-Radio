@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - test-xperia-integrated
     tags:
       - "v*"
   workflow_dispatch:
