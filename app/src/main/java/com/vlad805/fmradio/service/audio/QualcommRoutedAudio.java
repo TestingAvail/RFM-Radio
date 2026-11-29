@@ -118,16 +118,17 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
         final int route = enabled ? (routeDevice | mDeviceOutFm) : routeDevice;
         logDebug("applyRoute: enable=" + enabled + " output=" + output
                 + " routeDevice=" + routeDevice + " deviceOutFm=" + mDeviceOutFm + " route=" + route);
-        mFrameworkRouteSink.applyFrameworkRoute(output);
-
-        if (enabled) {
-            final String fmStatus = mParameterSink.getParameters("fm_status");
+        if (mUseSonyPalSequence) {
+            final String fmStatus = enabled ? mParameterSink.getParameters("fm_status") : null;
             logDebug("applyRoute: fm_status=" + fmStatus);
 
-            if (mUseSonyPalSequence) {
-                // Sony's PAL route can drop FM audio and reset gain on output changes.
-                // Keep the path muted until the route and device-specific volume have settled.
-                sendAudioParameter("fm_mute", 1);
+            // On the tested SO-54C, output changes have interrupted FM playback and
+            // caused the FM gain to need restoration. Keep PAL FM muted across the
+            // framework/PAL hand-off, then restore this output's music gain before unmuting.
+            sendAudioParameter("fm_mute", 1);
+            mFrameworkRouteSink.applyFrameworkRoute(output);
+
+            if (enabled) {
                 if (fmStatus != null && fmStatus.contains("1")) {
                     // Preserve the active-loopback reset while the Sony path is muted.
                     final int resetRoute = mDeviceOutWiredHeadset | mDeviceOutFm;
@@ -136,11 +137,22 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
                 }
                 sendAudioParameter("fm_routing", route);
                 sendAudioParameter("handle_fm", route);
-                // PAL may reset fm_volume during a route change; always restore the music gain.
                 applyVolume(volumeDeviceType);
                 sendAudioParameter("fm_mute", 0);
-                return;
+            } else {
+                // Keep FM muted while detaching it from the selected output.
+                sendAudioParameter("fm_routing", route);
+                sendAudioParameter("handle_fm", route);
             }
+            return;
+        }
+
+        // Preserve the existing framework-first behavior on non-Sony devices.
+        mFrameworkRouteSink.applyFrameworkRoute(output);
+
+        if (enabled) {
+            final String fmStatus = mParameterSink.getParameters("fm_status");
+            logDebug("applyRoute: fm_status=" + fmStatus);
 
             if (fmStatus != null && fmStatus.contains("1")) {
                 // AudioManager routing parameters use AudioSystem.DEVICE_OUT_* masks, not AudioDeviceInfo.TYPE_* constants.
@@ -157,9 +169,6 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
             return;
         }
 
-        if (mUseSonyPalSequence) {
-            sendAudioParameter("fm_mute", 1);
-        }
         sendAudioParameter("fm_routing", route);
         sendAudioParameter("handle_fm", route);
     }
@@ -236,8 +245,19 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
     }
 
     private static boolean isSonyQualcommDevice() {
-        return "Sony".equalsIgnoreCase(Build.MANUFACTURER)
-                && "qcom".equalsIgnoreCase(Build.HARDWARE);
+        return isVerifiedSonyQualcommModel(Build.MANUFACTURER, Build.HARDWARE, Build.MODEL);
+    }
+
+    static boolean isVerifiedSonyQualcommModel(
+            final String manufacturer,
+            final String hardware,
+            final String model
+    ) {
+        // Only SO-54C has been verified so far. Keep other Sony Qualcomm models on
+        // the generic path until their PAL routing behavior has been tested.
+        return "Sony".equalsIgnoreCase(manufacturer)
+                && "qcom".equalsIgnoreCase(hardware)
+                && "SO-54C".equalsIgnoreCase(model);
     }
 
     private static ParameterSink createParameterSink(final AudioManager audioManager) {
