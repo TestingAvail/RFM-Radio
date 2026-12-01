@@ -1004,37 +1004,7 @@ fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
     }
 
     if (rtc6226_device_) {
-        // RTC6226 uses a standalone V4L2 driver and may not emit the
-        // Qualcomm TAVARUA RADIO_READY event. Probe tuner signal readiness
-        // for a bounded period, but do not fail startup when the probe is
-        // unsupported or reports no signal.
-        struct v4l2_tuner tuner = {};
-        tuner.index = 0;
-        tuner.type = V4L2_TUNER_RADIO;
-        bool signal_detected = false;
-        bool tuner_ioctl_ok = false;
-        int last_ioctl_errno = 0;
-
-        for (int attempt = 0; attempt < kDirectReadyWaitMaxAttempts; ++attempt) {
-            if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) == 0) {
-                tuner_ioctl_ok = true;
-                if (tuner.signal > 0) {
-                    signal_detected = true;
-                    break;
-                }
-            } else {
-                last_ioctl_errno = errno;
-            }
-            sleep_us(10000);
-        }
-
-        log("setup", "RTC6226 ready probe ioctl_ok=%d signal=%u detected=%d last_errno=%d; continuing",
-                tuner_ioctl_ok ? 1 : 0,
-                tuner.signal,
-                signal_detected ? 1 : 0,
-                last_ioctl_errno);
-        power_on_completed_ = true;
-        fm_storage_.state = RX;
+        complete_rtc6226_power_on();
     } else if (direct_v4l2_transport_) {
         int ready_attempt = 0;
 
@@ -1112,6 +1082,41 @@ fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
     }
 
     return FM_CMD_SUCCESS;
+}
+
+// Completes startup for RTC6226, which does not use Qualcomm RADIO_READY events.
+void V4l2QcomBackend::complete_rtc6226_power_on() {
+    struct v4l2_tuner tuner = {};
+    tuner.index = 0;
+    tuner.type = V4L2_TUNER_RADIO;
+
+    bool tuner_ioctl_ok = false;
+    int last_ioctl_errno = 0;
+
+    // G_TUNER is only a best-effort probe: some RTC6226 drivers do not
+    // implement it, and a zero signal level is valid when no station is tuned.
+    for (int attempt = 0; attempt < kDirectReadyWaitMaxAttempts; ++attempt) {
+        if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) == 0) {
+            tuner_ioctl_ok = true;
+            if (tuner.signal > 0) {
+                break;
+            }
+        } else {
+            last_ioctl_errno = errno;
+        }
+
+        sleep_us(10000);
+    }
+
+    log("setup", "RTC6226 tuner probe ioctl_ok=%d signal=%u last_errno=%d; continuing",
+            tuner_ioctl_ok ? 1 : 0,
+            tuner.signal,
+            last_ioctl_errno);
+
+    // RTC6226 startup is complete once RX has been requested; do not wait
+    // for the Qualcomm-specific RADIO_READY event.
+    fm_storage_.state = RX;
+    power_on_completed_ = true;
 }
 
 // Configures RDS/RBDS group masks and raw buffers.
