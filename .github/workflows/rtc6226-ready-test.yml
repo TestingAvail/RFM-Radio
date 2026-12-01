@@ -28,7 +28,7 @@ jobs:
             label: Variant B — VIDIOC_G_TUNER probe
 
     env:
-      ANDROID_PLATFORM: android-37
+      ANDROID_PLATFORM: android-37.0
       ANDROID_BUILD_TOOLS: 36.0.0
       ANDROID_CMAKE: 3.22.1
       ANDROID_NDK: 29.0.14033849
@@ -61,7 +61,7 @@ jobs:
         run: |
           sdkmanager \
             "platform-tools" \
-            "platforms;android-${ANDROID_PLATFORM#android-}" \
+            "platforms;${ANDROID_PLATFORM}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
             "cmake;${ANDROID_CMAKE}" \
             "ndk;${ANDROID_NDK}"
