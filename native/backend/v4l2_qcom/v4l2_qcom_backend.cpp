@@ -474,6 +474,12 @@ bool V4l2QcomBackend::request_signal_metric() {
         return false;
     }
 
+    // RTC6226 exposes signal strength and actual stereo reception through
+    // VIDIOC_G_TUNER; the Qualcomm/Iris SINR control is not its status API.
+    if (rtc6226_device_) {
+        return command_publish_rmssi();
+    }
+
     bool cleared_sinr_on_fallback = false;
     if (sinr_supported_) {
         if (command_publish_sinr()) {
@@ -675,6 +681,19 @@ bool V4l2QcomBackend::receiver_get_rmssi(int *rmssi) {
     }
 
     *rmssi = decode_rmssi(tuner.signal);
+
+    if (rtc6226_device_) {
+        // RTC6226 reports actual stereo reception in rxsubchans. Its
+        // STEREO/MONO event only mirrors the configured MPX audio mode.
+        const bool stereo_available = (tuner.rxsubchans & V4L2_TUNER_SUB_STEREO) != 0;
+        radio_state_patch_t patch = radio_state_patch_empty();
+        patch.stereo = stereo_available ? 1 : 0;
+        send_radio_state_patch(&patch);
+        log("audio", "RTC6226 receive stereo=%d rxsubchans=0x%x",
+                stereo_available ? 1 : 0,
+                tuner.rxsubchans);
+    }
+
     return true;
 }
 
