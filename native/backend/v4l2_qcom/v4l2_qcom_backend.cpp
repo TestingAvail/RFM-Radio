@@ -942,6 +942,7 @@ fm_cmd_status_t V4l2QcomBackend::command_prepare(fm_config_data *config_ptr) {
 fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
     int thread_ret = 0;
     power_on_completed_ = false;
+    rtc6226_radio_ready_seen_ = false;
     if (event_thread_started_ && !stop_event_thread()) {
         return FM_CMD_FAILURE;
     }
