@@ -1003,7 +1003,39 @@ fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
         return FM_CMD_FAILURE;
     }
 
-    if (direct_v4l2_transport_) {
+    if (rtc6226_device_) {
+        // RTC6226 uses a standalone V4L2 driver and may not emit the
+        // Qualcomm TAVARUA RADIO_READY event. Probe tuner signal readiness
+        // for a bounded period, but do not fail startup when the probe is
+        // unsupported or reports no signal.
+        struct v4l2_tuner tuner = {};
+        tuner.index = 0;
+        tuner.type = V4L2_TUNER_RADIO;
+        bool signal_detected = false;
+        bool tuner_ioctl_ok = false;
+        int last_ioctl_errno = 0;
+
+        for (int attempt = 0; attempt < kDirectReadyWaitMaxAttempts; ++attempt) {
+            if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) == 0) {
+                tuner_ioctl_ok = true;
+                if (tuner.signal > 0) {
+                    signal_detected = true;
+                    break;
+                }
+            } else {
+                last_ioctl_errno = errno;
+            }
+            sleep_us(10000);
+        }
+
+        log("setup", "RTC6226 ready probe ioctl_ok=%d signal=%u detected=%d last_errno=%d; continuing",
+                tuner_ioctl_ok ? 1 : 0,
+                tuner.signal,
+                signal_detected ? 1 : 0,
+                last_ioctl_errno);
+        power_on_completed_ = true;
+        fm_storage_.state = RX;
+    } else if (direct_v4l2_transport_) {
         int ready_attempt = 0;
 
         while (!power_on_completed_ && ready_attempt < kDirectReadyWaitMaxAttempts) {
