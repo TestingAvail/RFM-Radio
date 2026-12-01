@@ -942,7 +942,7 @@ fm_cmd_status_t V4l2QcomBackend::command_prepare(fm_config_data *config_ptr) {
 fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
     int thread_ret = 0;
     power_on_completed_ = false;
-    rtc6226_radio_ready_seen_ = false;
+    rtc6226_ignore_initial_disabled_ = rtc6226_device_;
     if (event_thread_started_ && !stop_event_thread()) {
         return FM_CMD_FAILURE;
     }
@@ -1190,7 +1190,10 @@ fm_cmd_status_t V4l2QcomBackend::command_disable() {
 
     log("disable", "setting radio state off");
 
+    const bool ignore_initial_disabled = rtc6226_ignore_initial_disabled_;
+    rtc6226_ignore_initial_disabled_ = false;
     if (!receiver_set_state(OFF)) {
+        rtc6226_ignore_initial_disabled_ = ignore_initial_disabled;
         log("disable", "set radio state off failed");
         return FM_CMD_FAILURE;
     }
