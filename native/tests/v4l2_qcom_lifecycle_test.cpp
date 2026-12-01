@@ -508,9 +508,9 @@ TEST(V4l2QcomLifecycleTest, Rtc6226EventFifoDeliversProgramServiceAndRadioText) 
     backend.shutdown();
     reset_ctl_server_state_for_test();
 
-    EXPECT_NE(output.find("\\"ps\\":\\"RADIO"), std::string::npos) << output;
-    EXPECT_NE(output.find("\\"pi\\":\\"1234\\""), std::string::npos) << output;
-    EXPECT_NE(output.find("\\"rt\\":\\"Hello\\""), std::string::npos) << output;
+    EXPECT_NE(output.find(R"("ps":"RADIO)"), std::string::npos) << output;
+    EXPECT_NE(output.find(R"("pi":"1234")"), std::string::npos) << output;
+    EXPECT_NE(output.find(R"("rt":"Hello")"), std::string::npos) << output;
 }
 
 TEST(V4l2QcomLifecycleTest, Rtc6226StereoStatusComesFromTunerSubchannels) {
@@ -528,11 +528,12 @@ TEST(V4l2QcomLifecycleTest, Rtc6226StereoStatusComesFromTunerSubchannels) {
     {
         StdoutCapture capture;
         backend.push_event(kEvtStereo);
-        ASSERT_TRUE(backend.wait_for_rtc_event_bytes(1));
+        backend.push_event(kEvtMono);
+        ASSERT_TRUE(backend.wait_for_rtc_event_bytes(2));
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         event_output = capture.read_all();
     }
-    EXPECT_EQ(event_output.find("\\"type\\":\\"state\\",\\"stereo\\""), std::string::npos)
+    EXPECT_EQ(event_output.find(R"("type":"state","stereo")"), std::string::npos)
             << event_output;
 
     backend.set_tuner_rxsubchans(V4L2_TUNER_SUB_MONO | V4L2_TUNER_SUB_STEREO);
@@ -542,9 +543,9 @@ TEST(V4l2QcomLifecycleTest, Rtc6226StereoStatusComesFromTunerSubchannels) {
         ASSERT_TRUE(backend.request_signal_metric());
         stereo_output = capture.read_all();
     }
-    EXPECT_NE(stereo_output.find("\\"stereo\\":1"), std::string::npos) << stereo_output;
-    EXPECT_NE(stereo_output.find("\\"rmssi\\":"), std::string::npos) << stereo_output;
-    EXPECT_EQ(stereo_output.find("\\"sinr\\":"), std::string::npos) << stereo_output;
+    EXPECT_NE(stereo_output.find(R"("stereo":1)"), std::string::npos) << stereo_output;
+    EXPECT_NE(stereo_output.find(R"("rmssi":)"), std::string::npos) << stereo_output;
+    EXPECT_EQ(stereo_output.find(R"("sinr":)"), std::string::npos) << stereo_output;
 
     backend.set_tuner_rxsubchans(V4L2_TUNER_SUB_MONO);
     std::string mono_output;
@@ -553,7 +554,7 @@ TEST(V4l2QcomLifecycleTest, Rtc6226StereoStatusComesFromTunerSubchannels) {
         ASSERT_TRUE(backend.request_signal_metric());
         mono_output = capture.read_all();
     }
-    EXPECT_NE(mono_output.find("\\"stereo\\":0"), std::string::npos) << mono_output;
+    EXPECT_NE(mono_output.find(R"("stereo":0)"), std::string::npos) << mono_output;
 
     backend.shutdown();
     reset_ctl_server_state_for_test();
@@ -611,7 +612,7 @@ TEST(V4l2QcomLifecycleTest, QualcommStereoEventsRemainUnchanged) {
     backend.shutdown();
     reset_ctl_server_state_for_test();
 
-    EXPECT_NE(output.find("\\"stereo\\":1"), std::string::npos) << output;
+    EXPECT_NE(output.find(R"("stereo":1)"), std::string::npos) << output;
 }
 
 TEST(V4l2QcomLifecycleTest, JumpReturnsTargetWhileDriverStillReportsPreviousFrequency) {
