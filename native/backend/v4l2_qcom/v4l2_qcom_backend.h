@@ -82,6 +82,7 @@ private:
     fm_cmd_status_t command_open();
     fm_cmd_status_t command_prepare(fm_config_data *config_ptr);
     fm_cmd_status_t command_setup_receiver(fm_config_data *ptr);
+    void complete_rtc6226_power_on();
     fm_cmd_status_t command_setup_rds(rds_system_t system);
     fm_cmd_status_t command_disable();
     void command_shutdown(bool disable_receiver);
