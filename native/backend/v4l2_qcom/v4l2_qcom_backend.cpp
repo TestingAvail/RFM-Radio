@@ -1003,7 +1003,46 @@ fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
         return FM_CMD_FAILURE;
     }
 
-    if (direct_v4l2_transport_) {
+    if (rtc6226_device_) {
+        // RTC6226 uses a standalone V4L2 driver and does not require the
+        // Qualcomm RADIO_READY event handshake used by Tavarua/Iris.
+        struct v4l2_tuner tuner = {
+                .index = 0,
+                .type = V4L2_TUNER_RADIO,
+        };
+        bool tuner_available = false;
+        int last_errno = 0;
+        int ready_attempt = 0;
+
+        for (; ready_attempt < kDirectReadyWaitMaxAttempts; ++ready_attempt) {
+            if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) == 0) {
+                tuner_available = true;
+                break;
+            }
+
+            last_errno = errno;
+            if (last_errno != EAGAIN && last_errno != EBUSY && last_errno != EINTR) {
+                break;
+            }
+            sleep_us(10000);
+        }
+
+        // G_TUNER is a best-effort probe: some RTC6226 driver builds do not
+        // implement it. A successful STATE=RX control is the power-on request;
+        // allow the receiver to settle instead of waiting for RADIO_READY.
+        if (!tuner_available) {
+            sleep_us(200000);
+        }
+
+        log("setup", "RTC6226 ready mode=direct tuner_probe=%d attempts=%d errno=%d signal=%u",
+                tuner_available ? 1 : 0,
+                ready_attempt + (tuner_available ? 1 : 0),
+                last_errno,
+                tuner.signal);
+
+        fm_storage_.state = RX;
+        power_on_completed_ = true;
+    } else if (direct_v4l2_transport_) {
         int ready_attempt = 0;
 
         while (!power_on_completed_ && ready_attempt < kDirectReadyWaitMaxAttempts) {
