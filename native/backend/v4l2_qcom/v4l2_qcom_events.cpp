@@ -454,16 +454,16 @@ void V4l2QcomBackend::event_thread() {
                     fm_storage_.state = RX;
                     power_on_completed_ = true;
                     if (rtc6226_device_) {
-                        rtc6226_radio_ready_seen_ = true;
+                        rtc6226_ignore_initial_disabled_ = false;
                     }
                     break;
                 }
 
                 case TAVARUA_EVT_RADIO_DISABLED: {
-                    if (rtc6226_device_ && !rtc6226_radio_ready_seen_) {
-                        // Some RTC6226 drivers emit a stale disabled event before
-                        // the first ready event, or do not expose RADIO_READY at all.
-                        log("event", "ignoring RTC6226 RADIO_DISABLED before initial RADIO_READY");
+                    if (rtc6226_device_ && rtc6226_ignore_initial_disabled_) {
+                        // Ignore a stale startup event until RADIO_READY is observed
+                        // or userspace explicitly requests the receiver to stop.
+                        log("event", "ignoring stale RTC6226 RADIO_DISABLED during startup");
                         break;
                     }
                     log("event", "FM disabled");
