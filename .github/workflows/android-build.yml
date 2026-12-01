@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - probe/rtc6226-contains
     tags:
       - "v*"
   workflow_dispatch:
