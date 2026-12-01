@@ -151,6 +151,7 @@ private:
     bool rtc6226_read_fallback_ = false;
     V4l2ScanState legacy_scan_;
     std::atomic<bool> power_on_completed_{false};
+    std::atomic<bool> rtc6226_radio_ready_seen_{false};
     pthread_t q_event_thread_ = 0;
     bool event_thread_started_ = false;
     std::atomic<bool> event_thread_running_{false};
