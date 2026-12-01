@@ -78,6 +78,11 @@ void install_event_interrupt_signal_handler() {
 
 }  // namespace
 
+// Reads one RTC6226 FIFO using the driver's count-as-selector read() ABI.
+ssize_t V4l2QcomBackend::read_device(int fd, void *buffer, size_t /*buffer_size*/, int fifo_index) {
+    return ::read(fd, buffer, static_cast<size_t>(fifo_index));
+}
+
 // Reads a V4L2 private buffer index. RTC6226 switches to its FIFO-indexed read() ABI on ENOTTY.
 int32_t V4l2QcomBackend::read_buffer(uint8_t *buf, uint32_t buffer_size, int index) {
     const int fd = fd_radio_.load();
@@ -135,7 +140,7 @@ int32_t V4l2QcomBackend::read_buffer(uint8_t *buf, uint32_t buffer_size, int ind
     // RTC6226 poll() watches the raw RDS ring, not the event FIFO.
     // read(EVENTS) waits on the driver's separate event_queue, so read it
     // directly instead of polling an unrelated queue first.
-    const ssize_t bytes = read(fd, staging, static_cast<size_t>(index));
+    const ssize_t bytes = read_device(fd, staging, sizeof(staging), index);
     if (bytes < 0) {
         const int saved_errno = errno;
         if (saved_errno == EAGAIN || saved_errno == EWOULDBLOCK || saved_errno == EINTR) {

@@ -186,6 +186,11 @@ V4l2QcomBackend::~V4l2QcomBackend() {
     shutdown();
 }
 
+// Uses the kernel's bound-driver metadata to identify RTC6226 devices.
+bool V4l2QcomBackend::detect_rtc6226_device() {
+    return is_rtc6226_device();
+}
+
 void V4l2QcomBackend::clear_direct_init_marker() {
     if (direct_v4l2_transport_ && !write_system_property("hw.fm.init", "0")) {
         log("setup", "failed to clear hw.fm.init");
@@ -850,7 +855,7 @@ bool V4l2QcomBackend::receiver_cancel_search() {
 // Opens the V4L2 device and initiates firmware bootstrap if needed.
 fm_cmd_status_t V4l2QcomBackend::command_open() {
     direct_v4l2_transport_ = false;
-    rtc6226_device_ = is_rtc6226_device();
+    rtc6226_device_ = detect_rtc6226_device();
     rtc6226_read_fallback_ = false;
 
     // The legacy backend was already selected from /dev/radio0. If neither
