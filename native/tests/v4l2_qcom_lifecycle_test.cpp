@@ -102,6 +102,7 @@ public:
     bool emit_ready_on_rx = true;
     bool emit_disabled_on_off = true;
     bool fail_open = false;
+    bool fail_get_tuner = false;
     bool fail_set_tuner = false;
     bool emit_disabled_on_tuner_fail = false;
     bool ignore_event_interrupt = false;
@@ -355,6 +356,10 @@ protected:
                 errno = EBADF;
                 return -1;
             }
+            if (fail_get_tuner) {
+                errno = EOPNOTSUPP;
+                return -1;
+            }
             tuner->signal = rmssi_signal;
             tuner->rxsubchans = tuner_rxsubchans;
             return 0;
@@ -468,6 +473,53 @@ TEST(V4l2QcomLifecycleTest, Rtc6226StartupDoesNotRequireQualcommRadioReady) {
     ASSERT_TRUE(backend.enable(cfg));
     EXPECT_TRUE(backend.event_thread_started());
     EXPECT_TRUE(backend.device_fd_open());
+
+    backend.shutdown();
+    EXPECT_FALSE(backend.event_thread_started());
+    EXPECT_FALSE(backend.device_fd_open());
+}
+
+TEST(V4l2QcomLifecycleTest, Rtc6226StartupAcceptsZeroSignalBeforeFirstTune) {
+    FakeV4l2QcomBackend backend;
+    backend.rtc6226_device_for_test = true;
+    backend.rmssi_signal = 0;
+    const StartupConfig cfg = make_default_config();
+
+    ASSERT_TRUE(backend.init());
+
+    std::string output;
+    {
+        StdoutCapture capture;
+        ASSERT_TRUE(backend.enable(cfg));
+        output = capture.read_all();
+    }
+
+    EXPECT_NE(output.find("RTC6226 tuner probe ioctl_ok=1 signal=0"),
+            std::string::npos) << output;
+
+    backend.shutdown();
+    EXPECT_FALSE(backend.event_thread_started());
+    EXPECT_FALSE(backend.device_fd_open());
+}
+
+TEST(V4l2QcomLifecycleTest, Rtc6226StartupContinuesWhenGetTunerIsUnsupported) {
+    FakeV4l2QcomBackend backend;
+    backend.rtc6226_device_for_test = true;
+    backend.fail_get_tuner = true;
+    const StartupConfig cfg = make_default_config();
+
+    ASSERT_TRUE(backend.init());
+
+    std::string output;
+    {
+        StdoutCapture capture;
+        ASSERT_TRUE(backend.enable(cfg));
+        output = capture.read_all();
+    }
+
+    EXPECT_NE(output.find("RTC6226 tuner probe ioctl_ok=0"),
+            std::string::npos) << output;
+    EXPECT_NE(output.find("last_errno="), std::string::npos) << output;
 
     backend.shutdown();
     EXPECT_FALSE(backend.event_thread_started());
