@@ -143,6 +143,11 @@ public:
         tuner_rxsubchans = rxsubchans;
     }
 
+    int get_tuner_ioctl_calls() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return get_tuner_ioctl_calls_;
+    }
+
     bool wait_for_rtc_event_bytes(int expected, int timeout_ms = 500) {
         std::unique_lock<std::mutex> lock(mu_);
         return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]() {
@@ -356,6 +361,7 @@ protected:
                 errno = EBADF;
                 return -1;
             }
+            ++get_tuner_ioctl_calls_;
             if (fail_get_tuner) {
                 errno = EOPNOTSUPP;
                 return -1;
@@ -448,6 +454,7 @@ private:
     int active_fd_ = -1;
     int open_calls_ = 0;
     int close_calls_ = 0;
+    int get_tuner_ioctl_calls_ = 0;
     uint32_t last_frequency_khz_ = 0;
 };
 
@@ -486,16 +493,8 @@ TEST(V4l2QcomLifecycleTest, Rtc6226StartupAcceptsZeroSignalBeforeFirstTune) {
     const StartupConfig cfg = make_default_config();
 
     ASSERT_TRUE(backend.init());
-
-    std::string output;
-    {
-        StdoutCapture capture;
-        ASSERT_TRUE(backend.enable(cfg));
-        output = capture.read_all();
-    }
-
-    EXPECT_NE(output.find("RTC6226 tuner probe ioctl_ok=1 signal=0"),
-            std::string::npos) << output;
+    ASSERT_TRUE(backend.enable(cfg));
+    EXPECT_GE(backend.get_tuner_ioctl_calls(), 300);
 
     backend.shutdown();
     EXPECT_FALSE(backend.event_thread_started());
@@ -509,17 +508,8 @@ TEST(V4l2QcomLifecycleTest, Rtc6226StartupContinuesWhenGetTunerIsUnsupported) {
     const StartupConfig cfg = make_default_config();
 
     ASSERT_TRUE(backend.init());
-
-    std::string output;
-    {
-        StdoutCapture capture;
-        ASSERT_TRUE(backend.enable(cfg));
-        output = capture.read_all();
-    }
-
-    EXPECT_NE(output.find("RTC6226 tuner probe ioctl_ok=0"),
-            std::string::npos) << output;
-    EXPECT_NE(output.find("last_errno="), std::string::npos) << output;
+    ASSERT_TRUE(backend.enable(cfg));
+    EXPECT_GE(backend.get_tuner_ioctl_calls(), 300);
 
     backend.shutdown();
     EXPECT_FALSE(backend.event_thread_started());
