@@ -1013,9 +1013,10 @@ fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
         };
         bool tuner_available = false;
         int last_errno = 0;
-        int ready_attempt = 0;
+        int tuner_attempts = 0;
 
-        for (; ready_attempt < kDirectReadyWaitMaxAttempts; ++ready_attempt) {
+        while (tuner_attempts < kDirectReadyWaitMaxAttempts) {
+            ++tuner_attempts;
             if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) == 0) {
                 tuner_available = true;
                 break;
@@ -1037,7 +1038,7 @@ fm_cmd_status_t V4l2QcomBackend::command_setup_receiver(fm_config_data *ptr) {
 
         log("setup", "RTC6226 ready mode=direct tuner_probe=%d attempts=%d errno=%d signal=%u",
                 tuner_available ? 1 : 0,
-                ready_attempt + (tuner_available ? 1 : 0),
+                tuner_attempts,
                 last_errno,
                 tuner.signal);
 
