@@ -453,12 +453,16 @@ void V4l2QcomBackend::event_thread() {
                     log("event", "FM enabled");
                     fm_storage_.state = RX;
                     power_on_completed_ = true;
+                    if (rtc6226_device_) {
+                        rtc6226_radio_ready_seen_ = true;
+                    }
                     break;
                 }
 
                 case TAVARUA_EVT_RADIO_DISABLED: {
-                    if (rtc6226_device_ && !power_on_completed_) {
-                        // RTC6226 can emit a stale disabled event before its first RADIO_READY.
+                    if (rtc6226_device_ && !rtc6226_radio_ready_seen_) {
+                        // Some RTC6226 drivers emit a stale disabled event before
+                        // the first ready event, or do not expose RADIO_READY at all.
                         log("event", "ignoring RTC6226 RADIO_DISABLED before initial RADIO_READY");
                         break;
                     }
