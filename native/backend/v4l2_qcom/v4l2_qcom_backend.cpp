@@ -28,6 +28,7 @@ constexpr const char *kIrisTransportModulePath = "/system/lib/modules/radio-iris
 constexpr uint64_t kMetricSettleMs = 750;
 constexpr int kFirmwarePollMaxAttempts = 600;
 constexpr int kDirectReadyWaitMaxAttempts = 300;
+constexpr int kRtc6226TunerProbeMaxAttempts = 300;
 constexpr int kLegacyReadyWaitMaxAttempts = 100;
 constexpr int32_t kDefaultLegacyTunePowerLevel = 7;
 
@@ -1095,7 +1096,7 @@ void V4l2QcomBackend::complete_rtc6226_power_on() {
 
     // G_TUNER is only a best-effort probe: some RTC6226 drivers do not
     // implement it, and a zero signal level is valid when no station is tuned.
-    for (int attempt = 0; attempt < kDirectReadyWaitMaxAttempts; ++attempt) {
+    for (int attempt = 0; attempt < kRtc6226TunerProbeMaxAttempts; ++attempt) {
         if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) == 0) {
             tuner_ioctl_ok = true;
             if (tuner.signal > 0) {
