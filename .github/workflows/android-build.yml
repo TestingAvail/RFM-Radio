@@ -33,6 +33,23 @@ env:
   ANDROID_NDK: 29.0.14033849
 
 jobs:
+  native-tests:
+    name: Build and run native host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install native test dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ libgtest-dev
+
+      - name: Build and run native tests
+        run: make test-native
+
   build:
     name: Build and test Android app
     runs-on: ubuntu-24.04
@@ -166,6 +183,7 @@ jobs:
 
   reproducible:
     name: Verify reproducible release APKs
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
