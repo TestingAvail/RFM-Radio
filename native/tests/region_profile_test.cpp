@@ -51,10 +51,10 @@ TEST(RegionProfileTest, DefinesJapanWideProfile) {
 TEST(RegionProfileTest, DefinesOirtProfile) {
     const RegionProfile &profile = get_region_profile(StartupRegion::kOirt);
 
-    EXPECT_EQ(profile.lower_frequency_khz, 64000u);
-    EXPECT_EQ(profile.upper_frequency_khz, 76000u);
-    EXPECT_EQ(profile.emphasis, kFmEmphasis50Microseconds);
-    EXPECT_EQ(profile.rds_standard, kFmRdsStandardRds);
+    EXPECT_EQ(profile.lower_frequency_khz, 65900u);
+    EXPECT_EQ(profile.upper_frequency_khz, 74000u);
+    EXPECT_EQ(profile.emphasis, kFmEmphasis75Microseconds);
+    EXPECT_EQ(profile.rds_standard, kFmRdsStandardNone);
     EXPECT_EQ(profile.legacy_band, 5);
 }
 

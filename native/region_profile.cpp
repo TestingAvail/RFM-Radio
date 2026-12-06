@@ -41,10 +41,11 @@ constexpr RegionProfile kJapanWideProfile = {
 };
 
 constexpr RegionProfile kOirtProfile = {
-        .lower_frequency_khz = 64000,
-        .upper_frequency_khz = 76000,
-        .emphasis = kFmEmphasis50Microseconds,
-        .rds_standard = kFmRdsStandardRds,
+        .lower_frequency_khz = 65900,
+        .upper_frequency_khz = 74000,
+        // The historical OIRT profile uses 75 us de-emphasis.
+        .emphasis = kFmEmphasis75Microseconds,
+        .rds_standard = kFmRdsStandardNone,
         .legacy_band = 5,
         .helium_region = 1,
 };

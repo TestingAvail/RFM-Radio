@@ -1,6 +1,7 @@
 #include "startup_config.h"
 
 #include "region_profile.h"
+#include "oirt_channel_plan.h"
 
 #include <charconv>
 #include <string_view>
@@ -65,6 +66,7 @@ bool parse_region_name(std::string_view value, StartupRegion *region) {
 
 bool parse_spacing_khz(std::string_view value, int *spacing_khz) {
     return parse_int(value, spacing_khz) && (
+        *spacing_khz == 30 ||
         *spacing_khz == 50 ||
         *spacing_khz == 100 ||
         *spacing_khz == 200
@@ -193,6 +195,17 @@ bool parse_startup_config(
         parsed.frequency_khz > profile.upper_frequency_khz
     ) {
         return fail(error, "freq outside region");
+    }
+
+    if (parsed.region == StartupRegion::kOirt) {
+        if (parsed.spacing_khz != static_cast<int>(kOirtChannelSpacingKhz)) {
+            return fail(error, "OIRT requires 30 kHz channel spacing");
+        }
+        if (oirt_channel_index(parsed.frequency_khz) < 0) {
+            return fail(error, "frequency is not on the OIRT 30 kHz channel grid");
+        }
+    } else if (parsed.spacing_khz == static_cast<int>(kOirtChannelSpacingKhz)) {
+        return fail(error, "30 kHz channel spacing is reserved for OIRT");
     }
 
     *config = parsed;

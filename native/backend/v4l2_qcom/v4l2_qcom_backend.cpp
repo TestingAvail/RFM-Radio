@@ -106,8 +106,9 @@ void make_frequency_limit_by_band(radio_band_t band, band_limit_freq *limits) {
         }
 
         case FM_RX_OIRT: {
-            limits->lower_limit = 64000;
-            limits->upper_limit = 76000;
+            // RF receive window includes the guard edge below the first 65.9 MHz channel centre.
+            limits->lower_limit = 65800;
+            limits->upper_limit = 74000;
             break;
         }
 

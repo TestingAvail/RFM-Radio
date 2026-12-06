@@ -9,6 +9,7 @@ constexpr int kFmEmphasis50Microseconds = 1;
 
 constexpr int kFmRdsStandardRbds = 0;
 constexpr int kFmRdsStandardRds = 1;
+constexpr int kFmRdsStandardNone = 2;
 
 struct RegionProfile {
     uint32_t lower_frequency_khz;
