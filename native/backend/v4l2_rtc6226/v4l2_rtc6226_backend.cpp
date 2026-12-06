@@ -137,12 +137,8 @@ bool V4l2Rtc6226Backend::cancel_search() {
         return V4l2QcomBackend::cancel_search();
     }
 
-    const bool was_running = oirt_search_running_.load();
-    const bool was_scan = oirt_search_is_scan_.load();
+    // The worker emits the terminal event after observing cancellation.
     stop_oirt_search();
-    if (was_running && !was_scan) {
-        send_native_event("seek_done");
-    }
     return set_status(true, nullptr);
 }
 
