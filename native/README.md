@@ -100,7 +100,7 @@ or `false`). A station reset turns an active flag off with `false`.
 The unified binary accepts the same external command API used before the merge:
 
 - `init`
-- `enable freq=<khz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<value> af=<0|1>`
+- `enable freq=<khz> region=<eu|us|jp|jp_wide|oirt> spacing=<30|50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<value> af=<0|1>` (30 kHz is reserved for OIRT)
 - `disable`
 - `shutdown`
 - `setfreq <khz>`
@@ -114,7 +114,7 @@ The unified binary accepts the same external command API used before the merge:
 - `set_force_use <usage> <config>`
 - `set_antenna <value>`
 - `set_region <eu|us|jp|jp_wide|oirt>`
-- `set_spacing <50|100|200>`
+- `set_spacing <30|50|100|200>` (30 kHz is reserved for OIRT)
 - `searchhw`
 - `search_cancel`
 - `auto_af <0|1>`
@@ -131,10 +131,18 @@ The named `enable` parameters are mandatory and may appear in any order. The
 command applies the complete tuner configuration and initial frequency before
 returning. The individual setup commands remain available for runtime changes.
 Emphasis and RDS standard are derived from `region`: Europe uses 50 us/RDS,
-United States uses 75 us/RBDS, and both Japanese profiles use 50 us/RDS. OIRT
-(64–76 MHz, 50 us/RDS) is available only on `v4l2_rtc6226`, where the private
-RTC6226 band control selects hardware band value `3`. Qualcomm, Exynos, and
-Helium reject the OIRT region.
+United States uses 75 us/RBDS, and both Japanese profiles use 50 us/RDS. The
+historical OIRT/УКВ-1 profile is available only on `v4l2_rtc6226`: selectable
+channel centres run from 65.900 to 74.000 MHz in exact 30 kHz increments
+(271 channels); 65.800 MHz is the lower RF guard edge. RTC6226 selects its
+64–76 MHz hardware mode (private band control value `3`), while its V4L2 tuner
+window is limited to 65.8–74.0 MHz. OIRT uses 75 us de-emphasis and disables
+RDS/AF by default. RTC6226 manual tuning has 10 kHz resolution, but its hardware
+CHSPACE supports only 50/100/200 kHz, so OIRT Seek/Scan uses a software channel
+walk on the exact 30 kHz grid. The historical ±50 kHz deviation is a broadcast
+signal limit, not a tuner step setting. The RTC6226 V4L2 API does not expose the
+31.25 kHz polar-modulation stereo decoder, so OIRT reception is mono-compatible.
+Qualcomm, Exynos, and Helium reject the OIRT region.
 
 ## Build
 

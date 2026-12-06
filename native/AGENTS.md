@@ -70,11 +70,14 @@ needs the backend creates its process-global instance. Detection follows this or
 4. else no backend → `ERR_UNSUPPORTED`
 
 Regions: `eu`/`us` 87500–108000 kHz, `jp` 76000–95000, `jp_wide`
-76000–108000, and `oirt` 64000–76000 (RTC6226 only). RTC6226 accepts
-`eu`, `jp_wide`, and `oirt`; Exynos excludes `jp_wide`; all generic
-backends reject `oirt` through `Backend::supports_region`. RTC6226 maps OIRT
-to `FMBAND_64_76_MHZ` (control value `3`, control ID `0x0098f909`).
-V4L2 low-frequency units are 62.5 Hz (`kHz * 16`); the protocol carries kHz.
+76000–108000, and OIRT channel centres 65900–74000 on a 30 kHz raster
+(RTC6226 only; RF guard edge 65800). RTC6226 accepts `eu`, `jp_wide`, and
+`oirt`; Exynos excludes `jp_wide`; all generic backends reject `oirt` through
+`Backend::supports_region`. RTC6226 maps OIRT to `FMBAND_64_76_MHZ` (control
+value `3`, control ID `0x0098f909`). Its manual tune resolution is 10 kHz,
+while hardware CHSPACE supports 50/100/200 kHz; RTC OIRT uses software seek
+and scan on the 30 kHz channel grid. V4L2 low-frequency units are 62.5 Hz
+(`kHz * 16`); the protocol carries kHz.
 
 ## Protocol
 
@@ -98,7 +101,7 @@ On Qualcomm V4L2, `jump` returns the target accepted by `VIDIOC_S_FREQUENCY`.
 `enable` is strict — exactly seven unique named parameters, any order:
 
 ```text
-enable freq=<kHz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> \
+enable freq=<kHz> region=<eu|us|jp|jp_wide|oirt> spacing=<30|50|100|200> \
        stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>
 ```
 
@@ -227,14 +230,12 @@ request frames (`ctl_protocol_test`), command routing, validation and replies
 (`command_router_test`), startup config (`startup_config_test`),
 backend allowlist classification (`backend_factory_test`), region profiles, frequency formatting, shared and V4L2 scan state (`v4l2_scan_state_test`),
 V4L2 Qcom lifecycle and metric switching (`v4l2_qcom_lifecycle_test`),
-RTC6226 OIRT band control and tuner bounds (`v4l2_rtc6226_backend_test`),
+RTC6226 OIRT band control, tuner bounds, manual-grid tuning, and hardware-spacing mapping (`v4l2_rtc6226_backend_test`); OIRT channel-grid math (`oirt_channel_plan_test`),
 Helium shutdown state machine (`hal_shutdown_test`) and metric switching
 (`hal_metric_test`) with injected vendor interfaces, RMSSI decoding
 (`rmssi_test.cpp`), and polling deadlines (`periodic_deadline_test.cpp`).
 
-Not covered: process transport, `dlopen`/ABI compatibility, hardware ioctl
-behavior beyond the injected RTC6226 band setup seam, event threads, and
-device end-to-end.
+Not covered: process transport, `dlopen`/ABI compatibility, RTC6226 event-thread concurrency, live RF threshold calibration, hardware seek/scan quality, or device end-to-end.
 
 ## Full Specification
 

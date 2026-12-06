@@ -421,6 +421,10 @@ bool V4l2QcomBackend::set_region(StartupRegion region) {
 
 // Sets channel spacing in kHz.
 bool V4l2QcomBackend::set_spacing(int spacing_khz) {
+    if (spacing_khz == 30) {
+        return set_status(false, kErrCantSetRegion);
+    }
+
     if (command_search_busy()) {
         return set_status(false, kErrFailed);
     }

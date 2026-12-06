@@ -25,10 +25,11 @@ application copies an ABI-specific executable from assets into its private
 files directory, starts it as root, and owns it through redirected standard
 input, output, and error streams.
 
-Three implementations share the `Backend` interface.
+Four implementations share the `Backend` interface.
 
 | Backend | Selection condition | Hardware interface |
 | --- | --- | --- |
+| `v4l2_rtc6226` | `/dev/radio0` exists and sysfs name contains `rtc6226` | Direct V4L2 and Richwave private controls |
 | `v4l2_qcom` | `/dev/radio0` exists and `/sys/class/video4linux/radio0/name` contains `iris`/`tavarua` (or the sysfs name node is absent) | Direct V4L2 and Qualcomm private controls |
 | `hal_helium` | Neither V4L2 driver matches and `fm_helium.so` exists | Dynamically loaded Qualcomm vendor HAL |
 | `v4l2_exynos` | `/dev/radio0` exists and its sysfs name contains `s610` | Direct V4L2 and Samsung private controls |
@@ -72,6 +73,7 @@ Android
 | `native/backend_log.h` | `Logger` writes scoped messages to stderr using the backend's prefix |
 | `native/backend_factory.cpp` | Runtime detection and singleton backend creation |
 | `native/backend/v4l2_base/` | Abstract V4L2 base class (`V4l2BackendBase`) |
+| `native/backend/v4l2_rtc6226/` | Richwave RTC6226 V4L2 backend, FIFO-indexed transport, RTC band control and OIRT software scan |
 | `native/backend/v4l2_qcom/` | Qualcomm V4L2 backend, Tavarua event processing and scan state |
 | `native/backend/v4l2_exynos/` | Samsung Exynos V4L2 backend, driver controls and `S610RdsDecoder` |
 | `native/backend/hal_helium/` | Qualcomm Helium backend (`hal_helium_backend.cpp`, `hal_helium_types.h`) |
@@ -431,15 +433,25 @@ not guarantee successful loading under Android linker namespace rules.
 | `us` | 87500-108000 | 75 us | RBDS | 1 | 0 |
 | `jp` | 76000-95000 | 50 us | RDS | 2 | 2 |
 | `jp_wide` | 76000-108000 | 50 us | RDS | 3 | 3 |
-| `oirt` | 64000-76000 | 50 us | RDS | 5 | — |
+| `oirt` | 65900-74000 (30 kHz centres; RF guard 65800) | 75 us | None | 5 | — |
 
 Changing region at runtime also updates emphasis and RDS standard. Backends
 clamp the current frequency to the selected limits when necessary. OIRT is
 accepted only by `BackendKind::kV4l2Rtc6226`; Qualcomm V4L2, Exynos, and Helium
 reject it through the common `Backend::supports_region()` contract. On RTC6226,
 region value `5` selects `FMBAND_64_76_MHZ` (driver band value `3`) using
-`V4L2_CID_PRIVATE_CSR0_BAND` (`0x0098f909`). That control configures the driver's
-seek limits (76.0 MHz upper, 64.0 MHz lower).
+`V4L2_CID_PRIVATE_CSR0_BAND` (`0x0098f909`), whose hardware seek limits are
+64–76 MHz. The historical selectable OIRT channel centres are 65.900 + N ×
+0.030 MHz through 74.000 MHz (271 channels); 65.800 MHz is the RF guard edge.
+RTC6226 direct `VIDIOC_S_FREQUENCY` tuning has 10 kHz resolution. Its hardware
+CHSPACE/seek spacing only supports 50/100/200 kHz, so OIRT has a logical 30 kHz
+spacing and uses RTC6226-specific software Seek/Scan. The worker samples the
+raw RSSI value (`G_TUNER.signal`, 0–255) against the driver's signal threshold,
+groups adjacent above-threshold channels, and selects the peak channel per
+station. OIRT uses 75 us de-emphasis and disables RDS/AF. ±50 kHz deviation is
+a transmitter limit, not a receiver step. Horizontal polarization is an
+antenna alignment requirement. RTC6226's public V4L2 interface does not expose
+the 31.25 kHz polar-modulation stereo decoder, so OIRT is mono-compatible.
 
 Reverse-engineering notes in `native/.ideas/region.md` report that a stock FM2
 application was observed writing vendor region `4` while controlling actual
@@ -1139,6 +1151,32 @@ Use this list as a pre-change checklist:
 | Standard-output backpressure | A stalled Java reader can block a native callback writer |
 | Legacy jump lacks band wrap | Out-of-band tune can be requested |
 | Asynchronous vendor disable | HAL waits for disabled_cb with a timeout; legacy uses a settle delay, and both still need device verification |
+
+## RTC6226 OIRT Profile
+
+The `oirt` profile is restricted by `supports_region()` to the RTC6226 backend.
+The silicon band selector remains `FMBAND_64_76_MHZ` (private control
+`0x0098f909`, value 3), while selectable historical OIRT/УКВ-1 channel centres
+are 65,900 + N × 30 kHz through 74,000 kHz (271 channels). The 65,800 kHz
+lower edge is a guard boundary, not a channel centre. The V4L2 tuner window is
+65,800–74,000 kHz; app and profile tuning bounds start at 65,900 kHz.
+
+RTC6226 manual `VIDIOC_S_FREQUENCY` tuning has 10 kHz resolution. Hardware
+CHSPACE accepts only 50/100/200 kHz, so RTC OIRT stores logical 30 kHz spacing
+and implements software Seek/Scan by tuning each 30 kHz channel and sampling
+the driver's raw RSSI (0–255) against its configured signal threshold. Scan
+groups adjacent above-threshold channels and selects the peak channel per
+group. This behavior still needs RF threshold and dwell calibration on the
+actual device.
+
+The region profile sets 75 us de-emphasis and disables RDS/AF. ±50 kHz is the
+transmitter's maximum FM deviation, not an adjustable receiver setting.
+Horizontal polarization is an antenna-orientation requirement. Historical
+OIRT stereo uses a 31.25 kHz polar-modulation subcarrier; the RTC6226 V4L2
+interface exposes only generic stereo/mono selection and does not provide a
+polar decoder mode or raw multiplex audio. The backend therefore forces
+mono-compatible reception in OIRT. Do not claim polar-stereo decoding or
+change Android audio routing as a workaround.
 
 ## Safe Change Guidance
 

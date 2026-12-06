@@ -611,6 +611,17 @@ zlib round-trip, slicing), `WaveformAccumulatorTest`, `RecordingMetadataIOTest`
 (WAV/MP3/Opus container round-trips + Ogg CRC32), `RecordingStorageTest` (path containment).
 No instrumented tests.
 
+## RTC6226 OIRT Settings
+
+`BandUtils` exposes the OIRT band only when the detected backend is
+`V4L2_RTC6226`. The selectable grid is 65.900–74.000 MHz in 30 kHz steps;
+the frequency dial uses 65.900 MHz as the grid anchor. The general 50/100/200
+kHz spacing preference is disabled while OIRT is selected. OIRT reception is
+forced to mono-compatible mode and automatic AF is disabled because the
+RTC6226 interface does not expose the historical polar-modulation stereo
+decoder or legacy OIRT RDS. These restrictions do not alter any backend's
+Android audio routing.
+
 ## Dead Code and Traps Inventory
 
 1. `service/streaming/` — empty directory.

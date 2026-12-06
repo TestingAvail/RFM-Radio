@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - feature/rtc6226-oirt-band
     tags:
       - "v*"
   workflow_dispatch:
