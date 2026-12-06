@@ -292,7 +292,7 @@ bool V4l2QcomBackend::disable() {
 
 // Tunes the receiver to a specific frequency in kHz.
 bool V4l2QcomBackend::set_frequency(uint32_t frequency_khz) {
-    if (command_search_busy()) {
+    if (command_search_busy() || is_backend_specific_search_busy()) {
         return set_status(false, kErrFailed);
     }
 
@@ -470,6 +470,7 @@ bool V4l2QcomBackend::can_request_signal_metric() {
             enabled_ &&
             fd_radio_ >= 0 &&
             !command_search_busy() &&
+            !is_backend_specific_search_busy() &&
             monotonic_ms() >= metric_resume_at_ms_
     );
 }

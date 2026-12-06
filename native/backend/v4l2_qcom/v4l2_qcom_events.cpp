@@ -423,7 +423,7 @@ void V4l2QcomBackend::event_thread() {
 
                     // The tune event is authoritative for the new station. Full scans
                     // remain busy here and use the periodic refresh after completion.
-                    if (!command_search_busy()) {
+                    if (!command_search_busy() && !is_backend_specific_search_busy()) {
                         command_publish_sinr() || command_publish_rmssi();
                     }
                     break;

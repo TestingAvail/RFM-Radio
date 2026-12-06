@@ -78,6 +78,7 @@ protected:
     virtual void on_stereo_mode_event(bool is_stereo);
 
     bool can_request_signal_metric();
+    virtual bool is_backend_specific_search_busy() const { return false; }
     bool command_publish_rmssi();
     static void fill_band_limits(radio_band_t band, band_limit_freq *limits);
 
