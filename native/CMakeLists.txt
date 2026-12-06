@@ -37,6 +37,7 @@ if(RFM_NATIVE_TESTS)
         tests/v4l2_scan_state_test.cpp
         tests/v4l2_backend_base_test.cpp
         tests/v4l2_rtc6226_backend_test.cpp
+        tests/oirt_channel_plan_test.cpp
         tests/v4l2_qcom_lifecycle_test.cpp
         tests/v4l2_exynos_backend_test.cpp
         tests/s610_rds_decoder_test.cpp
