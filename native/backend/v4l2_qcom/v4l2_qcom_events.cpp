@@ -400,6 +400,15 @@ void V4l2QcomBackend::event_thread() {
                 }
 
                 case TAVARUA_EVT_TUNE_SUCC: {
+                    if (is_backend_specific_search_busy()) {
+                        // OIRT software Seek/Scan changes channels internally. The worker
+                        // publishes only the final selected station after its walk completes.
+                        fm_storage_.frequency = receiver_get_tuned_frequency();
+                        log("event", "intermediate tune=%u suppressed during backend software search",
+                                fm_storage_.frequency);
+                        break;
+                    }
+
                     fm_storage_.frequency = receiver_get_tuned_frequency();
                     bool seek_completed = false;
                     {
