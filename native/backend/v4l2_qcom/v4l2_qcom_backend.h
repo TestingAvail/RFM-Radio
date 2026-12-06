@@ -80,6 +80,7 @@ protected:
     bool can_request_signal_metric();
     virtual bool is_backend_specific_search_busy() const { return false; }
     bool command_publish_rmssi();
+    bool setup_rds_for_region(rds_system_t system);
     static void fill_band_limits(radio_band_t band, band_limit_freq *limits);
 
     // Reports whether an event thread handle is currently joinable.

@@ -1107,6 +1107,11 @@ bool V4l2QcomBackend::command_setup_rds(rds_system_t system) {
     return true;
 }
 
+// Reconfigures RDS state and filters for a runtime region change.
+bool V4l2QcomBackend::setup_rds_for_region(rds_system_t system) {
+    return command_setup_rds(system);
+}
+
 // Sets radio state to OFF and stops patch downloader.
 bool V4l2QcomBackend::command_disable() {
     log("disable", "requested");

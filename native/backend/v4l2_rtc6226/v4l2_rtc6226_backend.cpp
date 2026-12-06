@@ -192,13 +192,23 @@ bool V4l2Rtc6226Backend::set_spacing(int spacing_khz) {
 bool V4l2Rtc6226Backend::set_region(StartupRegion region) {
     stop_oirt_search();
     const bool was_oirt = fm_storage_.band_type == FM_RX_OIRT;
+    const bool entering_oirt = region == StartupRegion::kOirt && !was_oirt;
+
+    // Disable RDS before changing the tuner band. The RTC6226 driver can
+    // otherwise keep delivering RDS groups while its OIRT limits are applied.
+    if (entering_oirt && !set_v4l2_ctrl(kV4l2CtrlRdsOn, 0)) {
+        return set_status(false, "ERR_FAILED");
+    }
+
     if (!V4l2QcomBackend::set_region(region)) {
+        if (entering_oirt) {
+            setup_rds_for_region(FM_RX_RDS_SYSTEM);
+        }
         return false;
     }
 
     if (region == StartupRegion::kOirt) {
         if (!V4l2QcomBackend::set_spacing(50) ||
-            !set_v4l2_ctrl(kV4l2CtrlRdsOn, 0) ||
             !V4l2QcomBackend::set_stereo(false)) {
             return set_status(false, "ERR_FAILED");
         }
@@ -206,7 +216,8 @@ bool V4l2Rtc6226Backend::set_region(StartupRegion region) {
     }
 
     if (was_oirt) {
-        if (!set_v4l2_ctrl(kV4l2CtrlRdsOn, 1) ||
+        // Re-enable RDS and restore the ordinary RT/PS/AF group filters.
+        if (!setup_rds_for_region(FM_RX_RDS_SYSTEM) ||
             !V4l2QcomBackend::set_spacing(non_oirt_spacing_khz_) ||
             !V4l2QcomBackend::set_stereo(requested_stereo_enabled_) ||
             !V4l2QcomBackend::set_auto_af(requested_auto_af_enabled_)) {
