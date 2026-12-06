@@ -150,20 +150,20 @@ bool V4l2Rtc6226Backend::set_power_mode(bool low_power) {
 }
 
 bool V4l2Rtc6226Backend::set_stereo(bool enabled) {
-    requested_stereo_enabled_ = enabled;
     if (fm_storage_.band_type == FM_RX_OIRT) {
         log("audio", "OIRT polar stereo decoding is unavailable through the RTC6226 V4L2 API; forcing mono");
         return V4l2QcomBackend::set_stereo(false);
     }
+    requested_stereo_enabled_ = enabled;
     return V4l2QcomBackend::set_stereo(enabled);
 }
 
 bool V4l2Rtc6226Backend::set_auto_af(bool enabled) {
-    requested_auto_af_enabled_ = enabled;
     if (fm_storage_.band_type == FM_RX_OIRT) {
         // RDS is disabled, so AF jumps cannot be meaningful in this band.
         return set_status(true, nullptr);
     }
+    requested_auto_af_enabled_ = enabled;
     return V4l2QcomBackend::set_auto_af(enabled);
 }
 

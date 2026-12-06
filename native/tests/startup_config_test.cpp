@@ -127,7 +127,7 @@ TEST(StartupConfigTest, RejectsFrequencyOutsideRegion) {
             {"enable", "freq=108000", "region=jp", "spacing=100", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
             {"enable", "freq=74001", "region=oirt", "spacing=30", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
             {"enable", "freq=65800", "region=oirt", "spacing=30", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
-            {"enable", "freq=65930", "region=oirt", "spacing=30", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
+            {"enable", "freq=65910", "region=oirt", "spacing=30", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
             {"enable", "freq=65900", "region=oirt", "spacing=50", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
             {"enable", "freq=106300", "region=eu", "spacing=30", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
     };
