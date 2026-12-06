@@ -48,7 +48,7 @@ final class TunerCommandFormat {
                 "enable freq=%d region=%s spacing=%d stereo=%d soft_mute=%d antenna=%d af=%d",
                 frequencyKhz,
                 regionName(regionId),
-                spacingKhz(spacingId),
+                regionId == 5 ? 30 : spacingKhz(spacingId),
                 stereo ? 1 : 0,
                 softMute ? 1 : 0,
                 antenna,

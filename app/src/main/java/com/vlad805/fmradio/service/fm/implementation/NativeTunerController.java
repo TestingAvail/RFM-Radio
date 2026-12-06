@@ -283,18 +283,22 @@ public final class NativeTunerController {
     }
 
     public void setFrequency(final int kHz) {
+        final int region = BandUtils.getSupportedBand(mStorage.getRegion(), mDriverKind);
+        final int requestedKhz = mDriverKind == TunerDriver.V4L2_RTC6226 && region == BandUtils.BAND_OIRT
+                ? BandUtils.snapOirtFrequency(kHz)
+                : kHz;
         if (mDriverKind == TunerDriver.HAL_HELIUM) {
             final long now = System.currentTimeMillis();
-            if (mLastRequestedFrequencyKhz == kHz && now - mLastRequestedFrequencyAtMs < DUPLICATE_TUNE_WINDOW_MS) {
+            if (mLastRequestedFrequencyKhz == requestedKhz && now - mLastRequestedFrequencyAtMs < DUPLICATE_TUNE_WINDOW_MS) {
                 notifyFrequencyChanged(kHz);
                 return;
             }
 
-            mLastRequestedFrequencyKhz = kHz;
+            mLastRequestedFrequencyKhz = requestedKhz;
             mLastRequestedFrequencyAtMs = now;
         }
 
-        sendCommand(new Request("setfreq " + kHz).onResponse(data -> notifyFrequencyChanged(kHz)));
+        sendCommand(new Request("setfreq " + requestedKhz).onResponse(data -> notifyFrequencyChanged(kHz)));
     }
 
     public void jump(final int direction) {
@@ -348,7 +352,9 @@ public final class NativeTunerController {
                 sendCommand(new Request("set_region " + TunerCommandFormat.regionName(supportedRegion)));
                 break;
             case Storage.Key.TUNER_SPACING:
-                sendCommand(new Request("set_spacing " + TunerCommandFormat.spacingKhz(Utils.parseInt(value))));
+                final int region = BandUtils.getSupportedBand(mStorage.getRegion(), mDriverKind);
+                final int spacing = BandUtils.getChannelSpacing(region, Utils.parseInt(value));
+                sendCommand(new Request("set_spacing " + spacing));
                 break;
             case Storage.Key.TUNER_STEREO:
                 sendCommand(new Request("set_stereo " + value));
@@ -853,7 +859,10 @@ public final class NativeTunerController {
         final int savedFrequency = mStorage.getLastFrequency();
         final BandUtils.BandLimit band = BandUtils.getBandLimit(supportedRegion, mDriverKind);
 
-        return Math.max(band.lower, Math.min(savedFrequency, band.upper));
+        final int clamped = Math.max(band.lower, Math.min(savedFrequency, band.upper));
+        return mDriverKind == TunerDriver.V4L2_RTC6226 && supportedRegion == BandUtils.BAND_OIRT
+                ? BandUtils.snapOirtFrequency(clamped)
+                : clamped;
     }
 
     /**

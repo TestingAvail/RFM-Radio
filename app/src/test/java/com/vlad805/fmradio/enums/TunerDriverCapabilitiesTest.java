@@ -103,8 +103,13 @@ public class TunerDriverCapabilitiesTest {
         assertFalse(TunerDriver.HAL_HELIUM.supportsOirtBand());
         assertFalse(TunerDriver.NONE.supportsOirtBand());
 
-        assertEquals(64000, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226).lower);
-        assertEquals(76000, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226).upper);
+        assertEquals(65900, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226).lower);
+        assertEquals(74000, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226).upper);
+        assertEquals(30, BandUtils.getChannelSpacing(BandUtils.BAND_OIRT, BandUtils.SPACING_100kHz));
+        assertEquals(65900, BandUtils.snapOirtFrequency(65800));
+        assertEquals(65900, BandUtils.snapOirtFrequency(65914));
+        assertEquals(65930, BandUtils.snapOirtFrequency(65916));
+        assertEquals(74000, BandUtils.snapOirtFrequency(76000));
         assertEquals(87500, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_QCOM).lower);
         assertFalse(TunerDriver.V4L2_RTC6226.supportsBand(BandUtils.BAND_JAPAN_STANDARD));
         assertEquals(BandUtils.BAND_EUROPE, BandUtils.getSupportedBand(BandUtils.BAND_OIRT, TunerDriver.V4L2_QCOM));

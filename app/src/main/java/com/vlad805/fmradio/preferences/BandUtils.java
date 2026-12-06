@@ -30,7 +30,7 @@ public class BandUtils {
     private static final BandLimit LIMIT_JP_STD = new BandLimit(76000, 95000);
     private static final BandLimit LIMIT_JP_STD_NARROW = new BandLimit(76000, 90000);
     private static final BandLimit LIMIT_JP_WIDE = new BandLimit(76000, 108000);
-    private static final BandLimit LIMIT_OIRT = new BandLimit(64000, 76000);
+    private static final BandLimit LIMIT_OIRT = new BandLimit(65900, 74000);
 
     public static BandLimit getBandLimit(final int type) {
         return getBandLimit(type, null);
@@ -83,6 +83,20 @@ public class BandUtils {
             return LIMIT_JP_STD_NARROW;
         }
         return new BandLimit(LIMIT_JP_STD.lower, upperKhz);
+    }
+
+    /** Returns the actual channel raster, including the fixed historical OIRT grid. */
+    public static int getChannelSpacing(final int region, final int spacingPreference) {
+        return region == BAND_OIRT ? 30 : getSpacing(spacingPreference);
+    }
+
+    /** OIRT channel centres are 65.900 MHz + N * 30 kHz. */
+    public static int snapOirtFrequency(final int frequencyKhz) {
+        final int first = 65900;
+        final int last = 74000;
+        final int clamped = Math.max(first, Math.min(last, frequencyKhz));
+        final int index = (clamped - first + 15) / 30;
+        return Math.min(last, first + index * 30);
     }
 
     public static int getSpacing(final int type) {

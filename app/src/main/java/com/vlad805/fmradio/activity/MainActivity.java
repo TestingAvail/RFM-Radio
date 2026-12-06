@@ -787,7 +787,7 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         final int supportedRegion = BandUtils.getSupportedBand(regionPref, driver);
 
         final BandUtils.BandLimit bandLimit = BandUtils.getBandLimit(supportedRegion, driver);
-        final int spacing = BandUtils.getSpacing(spacingPref);
+        final int spacing = BandUtils.getChannelSpacing(supportedRegion, spacingPref);
 
         mSeek.setMinMaxValue(bandLimit.lower, bandLimit.upper, spacing);
         mSeek.setOnFrequencyChangeListener(mOnFrequencyChanged);

@@ -6,6 +6,13 @@ import static org.junit.Assert.assertEquals;
 
 public class TunerCommandFormatTest {
     @Test
+    public void oirtEnableUsesHistoricalThirtyKhzRaster() {
+        final String command = TunerCommandFormat.enable(65900, 5, 2, false, false, 0, false);
+        assertTrue(command.contains("region=oirt"));
+        assertTrue(command.contains("spacing=30"));
+    }
+
+    @Test
     public void formatsAtomicEnable() {
         assertEquals(
                 "enable freq=76100 region=jp_wide spacing=50 stereo=1 soft_mute=0 antenna=2 af=1",

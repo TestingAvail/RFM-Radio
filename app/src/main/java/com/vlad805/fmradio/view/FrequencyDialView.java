@@ -139,7 +139,7 @@ public final class FrequencyDialView extends View {
     public void setMinMaxValue(final int minKhz, final int maxKhz, final int spacingKhz) {
         mMinKhz = Math.min(minKhz, maxKhz);
         mMaxKhz = Math.max(minKhz, maxKhz);
-        mSpacingKhz = Math.max(50, spacingKhz);
+        mSpacingKhz = Math.max(10, spacingKhz);
         setFrequency(mCurrentKhz);
         invalidate();
     }
@@ -369,6 +369,15 @@ public final class FrequencyDialView extends View {
                 }
                 final float x = centerX + (khz - mVisualKhz) * pxPerKhz;
                 canvas.drawLine(x, height * 0.40f, x, minorTickBottom, mMinorTickPaint);
+            }
+        }
+
+        // Draw the 30 kHz OIRT channel raster, anchored at 65.9 MHz.
+        if (mSpacingKhz == 30) {
+            final int firstChannel = Math.max(0, (int) Math.ceil((firstTickKhz - mMinKhz) / 30f));
+            for (int khz = mMinKhz + firstChannel * 30; khz <= lastTickKhz; khz += 30) {
+                final float x = centerX + (khz - mVisualKhz) * pxPerKhz;
+                canvas.drawLine(x, height * 0.42f, x, minorTickBottom, mMinorTickPaint);
             }
         }
 

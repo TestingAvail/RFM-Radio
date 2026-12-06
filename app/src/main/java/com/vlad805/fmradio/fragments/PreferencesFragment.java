@@ -265,7 +265,19 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 			});
 		}
 
-		final Preference about = findPreference(KEY_ABOUT);
+        if (driver == TunerDriver.V4L2_RTC6226) {
+            final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
+            if (region != null) {
+                region.setOnPreferenceChangeListener((preference, newValue) -> {
+                    final boolean oirt = Integer.parseInt(newValue.toString()) == BandUtils.BAND_OIRT;
+                    updateOirtPreferences(driver, oirt);
+                    return true;
+                });
+            }
+            updateOirtPreferences(driver, Storage.get(requireContext()).getRegion() == BandUtils.BAND_OIRT);
+        }
+
+        final Preference about = findPreference(KEY_ABOUT);
 		if (about != null) {
 			about.setOnPreferenceClickListener(this);
 		}
@@ -283,7 +295,31 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		}
 	}
 
-	private void disableUnsupportedPreference(@Nullable final Preference preference) {
+    private void updateOirtPreferences(final TunerDriver driver, final boolean oirt) {
+        final ListPreference spacing = findPreference(Storage.Key.TUNER_SPACING);
+        if (spacing != null) {
+            spacing.setEnabled(!oirt);
+            if (oirt) {
+                spacing.setSummary(R.string.pref_tuner_oirt_spacing_summary);
+            } else {
+                spacing.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
+            }
+        }
+
+        final SwitchPreferenceCompat stereo = findPreference(Storage.Key.TUNER_STEREO);
+        if (stereo != null) {
+            stereo.setEnabled(!oirt && driver.supportsStereoDetection());
+            stereo.setSummary(oirt ? getString(R.string.pref_tuner_oirt_stereo_summary) : null);
+        }
+
+        final SwitchPreferenceCompat autoAf = findPreference(Storage.Key.RDS_AUTO_AF);
+        if (autoAf != null) {
+            autoAf.setEnabled(!oirt && driver.supportsAutoAf());
+            autoAf.setSummary(oirt ? getString(R.string.pref_tuner_oirt_af_summary) : null);
+        }
+    }
+
+    private void disableUnsupportedPreference(@Nullable final Preference preference) {
 		if (preference == null) {
 			return;
 		}
