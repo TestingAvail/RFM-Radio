@@ -196,7 +196,7 @@ send "init" with a 10 second timeout
 Normal enable sequence sends one complete command assembled from preferences:
 
 ```text
-enable freq=<kHz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> \
+enable freq=<kHz> region=<eu|us|jp|jp_wide|oirt> spacing=<30|50|100|200> \
        stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>
 ```
 
@@ -283,7 +283,7 @@ NUL behavior.
 | `set_force_use <usage> <config>` | Call `android::AudioSystem::setForceUse(usage, config)` as root via `libaudioclient.so`/`libmedia.so` when app lacks `MODIFY_AUDIO_ROUTING` (immediate response) | `ok` |
 | `set_antenna <value>` | Select antenna | `ok` |
 | `set_region <name>` | Change region and clamp current tune if needed | `ok` |
-| `set_spacing <50|100|200>` | Change channel spacing | `ok` |
+| `set_spacing <30|50|100|200>` | Change channel spacing (30 kHz is accepted only in OIRT on RTC6226) | `ok` |
 | `searchhw` | Begin full station search | `ok` |
 | `search_cancel` | Cancel active search | `ok` |
 | `auto_af <0|1>` | Toggle automatic AF jump | `ok` |
@@ -1094,7 +1094,8 @@ Host-side GoogleTest is enabled with `RFM_NATIVE_TESTS=ON`. Current tests cover:
 - HAL signal-metric switching, sync/async SINR fallback, recovery clears, and
   skipped-poll preservation (`tests/hal_metric_test.cpp`)
 - Backend detection allowlist/fallback and backend-specific region capability matrix (`tests/backend_factory_test.cpp`)
-- RTC6226 OIRT band-control ID/value and V4L2 tuner range (`tests/v4l2_rtc6226_backend_test.cpp`)
+- RTC6226 OIRT band-control ID/value, tuner range, manual 30 kHz-grid tuning and hardware-spacing translation (`tests/v4l2_rtc6226_backend_test.cpp`)
+- OIRT channel grid, channel indexing and frequency snapping (`tests/oirt_channel_plan_test.cpp`)
 - region profiles and frequency clamping
 - frequency-list formatting
 - shared sequential-scan result collection
