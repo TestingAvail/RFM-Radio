@@ -290,7 +290,7 @@ public final class NativeTunerController {
         if (mDriverKind == TunerDriver.HAL_HELIUM) {
             final long now = System.currentTimeMillis();
             if (mLastRequestedFrequencyKhz == requestedKhz && now - mLastRequestedFrequencyAtMs < DUPLICATE_TUNE_WINDOW_MS) {
-                notifyFrequencyChanged(kHz);
+                notifyFrequencyChanged(requestedKhz);
                 return;
             }
 
