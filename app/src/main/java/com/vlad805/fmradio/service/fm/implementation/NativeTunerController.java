@@ -350,6 +350,10 @@ public final class NativeTunerController {
             case Storage.Key.TUNER_REGION:
                 final int supportedRegion = BandUtils.getSupportedBand(Utils.parseInt(value), mDriverKind);
                 sendCommand(new Request("set_region " + TunerCommandFormat.regionName(supportedRegion)));
+                if (mDriverKind == TunerDriver.V4L2_RTC6226 && supportedRegion != BandUtils.BAND_OIRT) {
+                    // Restore the user's saved FM spacing after leaving the fixed OIRT raster.
+                    sendCommand(new Request("set_spacing " + BandUtils.getSpacing(mStorage.getSpacing())));
+                }
                 break;
             case Storage.Key.TUNER_SPACING:
                 final int region = BandUtils.getSupportedBand(mStorage.getRegion(), mDriverKind);
