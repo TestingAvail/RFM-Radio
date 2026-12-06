@@ -1,12 +1,16 @@
 #include "v4l2_rtc6226_backend.h"
 #include "../../ctl_server.h"
 #include "../../rmssi.h"
+#include "../../oirt_channel_plan.h"
+#include "../qcom_fm_controls.h"
 
 #include <cstdio>
 #include <cstring>
 #include <errno.h>
 #include <linux/videodev2.h>
 #include <unistd.h>
+#include <algorithm>
+#include <vector>
 
 namespace {
 
@@ -22,6 +26,10 @@ constexpr int kRtc6226Band76To91Mhz = 2;
 constexpr int kRtc6226Band64To76Mhz = 3;
 constexpr int kRtc6226TunerProbeMaxAttempts = 10;
 constexpr uint32_t kRtc6226MaxReadBytes = 256;
+constexpr unsigned int kOirtTuneSettleUs = 50000;
+constexpr unsigned int kOirtTunePollUs = 10000;
+constexpr int kOirtTunePollAttempts = 20;
+constexpr size_t kOirtMaxSearchResults = 25;
 
 // RTC6226 read() uses the syscall count as a FIFO selector, not a byte limit.
 bool is_rtc6226_read_fifo_supported(int index) {
@@ -44,10 +52,383 @@ bool is_rtc6226_read_fifo_supported(int index) {
 V4l2Rtc6226Backend::V4l2Rtc6226Backend() : V4l2QcomBackend(kRtc6226Log) {
 }
 
+V4l2Rtc6226Backend::~V4l2Rtc6226Backend() {
+    stop_oirt_search();
+}
+
 bool V4l2Rtc6226Backend::enable(const StartupConfig &config) {
-    // Reception status is session-specific and must be reported on the first RTC6226 poll.
+    stop_oirt_search();
     reported_stereo_.store(-1);
+    requested_stereo_enabled_ = config.stereo;
+    requested_auto_af_enabled_ = config.auto_af;
+    if (config.region == StartupRegion::kOirt) {
+        // Hardware CHSPACE accepts only 50/100/200 kHz. The OIRT raster is
+        // implemented with direct 10 kHz-resolution S_FREQUENCY commands.
+        StartupConfig hardware_config = config;
+        hardware_config.spacing_khz = 50;
+        hardware_config.stereo = false;  // Polar-modulation stereo is not exposed by this driver.
+        hardware_config.auto_af = false; // Historical OIRT does not use RDS/AF.
+        return V4l2QcomBackend::enable(hardware_config);
+    }
+    non_oirt_spacing_khz_ = config.spacing_khz;
     return V4l2QcomBackend::enable(config);
+}
+
+bool V4l2Rtc6226Backend::disable() {
+    stop_oirt_search();
+    return V4l2QcomBackend::disable();
+}
+
+void V4l2Rtc6226Backend::shutdown() {
+    stop_oirt_search();
+    V4l2QcomBackend::shutdown();
+}
+
+bool V4l2Rtc6226Backend::set_frequency(uint32_t frequency_khz) {
+    if (oirt_search_running_) {
+        return set_status(false, "ERR_BUSY");
+    }
+    if (fm_storage_.band_type == FM_RX_OIRT) {
+        frequency_khz = snap_oirt_frequency_khz(frequency_khz);
+    }
+    return V4l2QcomBackend::set_frequency(frequency_khz);
+}
+
+bool V4l2Rtc6226Backend::jump(int direction, uint32_t *new_frequency) {
+    if (oirt_search_running_) {
+        return set_status(false, "ERR_BUSY");
+    }
+    if (fm_storage_.band_type != FM_RX_OIRT) {
+        return V4l2QcomBackend::jump(direction, new_frequency);
+    }
+
+    uint32_t current_frequency = 0;
+    if (!read_tuned_frequency(&current_frequency)) {
+        return set_status(false, "ERR_FAILED");
+    }
+    const int next_index = nearest_oirt_channel_index(current_frequency) + (direction >= 0 ? 1 : -1);
+    const uint32_t target = oirt_channel_frequency_khz(next_index);
+    if (target == 0) {
+        return set_status(false, "ERR_FAILED");
+    }
+    const bool accepted = V4l2QcomBackend::set_frequency(target);
+    if (accepted && new_frequency != nullptr) {
+        *new_frequency = target;
+    }
+    return set_status(accepted, accepted ? nullptr : "ERR_FAILED");
+}
+
+bool V4l2Rtc6226Backend::seek(int direction) {
+    if (fm_storage_.band_type != FM_RX_OIRT) {
+        return V4l2QcomBackend::seek(direction);
+    }
+    return set_status(start_oirt_search(false, direction), "ERR_FAILED");
+}
+
+bool V4l2Rtc6226Backend::search() {
+    if (fm_storage_.band_type != FM_RX_OIRT) {
+        return V4l2QcomBackend::search();
+    }
+    return set_status(start_oirt_search(true, 1), "ERR_FAILED");
+}
+
+bool V4l2Rtc6226Backend::cancel_search() {
+    if (fm_storage_.band_type != FM_RX_OIRT && !oirt_search_running_) {
+        return V4l2QcomBackend::cancel_search();
+    }
+
+    const bool was_running = oirt_search_running_.load();
+    const bool was_scan = oirt_search_is_scan_.load();
+    stop_oirt_search();
+    if (was_running && !was_scan) {
+        send_native_event("seek_done");
+    }
+    return set_status(true, nullptr);
+}
+
+bool V4l2Rtc6226Backend::set_power_mode(bool low_power) {
+    if (oirt_search_running_) {
+        return set_status(false, "ERR_BUSY");
+    }
+    return V4l2QcomBackend::set_power_mode(low_power);
+}
+
+bool V4l2Rtc6226Backend::set_stereo(bool enabled) {
+    requested_stereo_enabled_ = enabled;
+    if (fm_storage_.band_type == FM_RX_OIRT) {
+        log("audio", "OIRT polar stereo decoding is unavailable through the RTC6226 V4L2 API; forcing mono");
+        return V4l2QcomBackend::set_stereo(false);
+    }
+    return V4l2QcomBackend::set_stereo(enabled);
+}
+
+bool V4l2Rtc6226Backend::set_auto_af(bool enabled) {
+    requested_auto_af_enabled_ = enabled;
+    if (fm_storage_.band_type == FM_RX_OIRT) {
+        // RDS is disabled, so AF jumps cannot be meaningful in this band.
+        return set_status(true, nullptr);
+    }
+    return V4l2QcomBackend::set_auto_af(enabled);
+}
+
+bool V4l2Rtc6226Backend::set_spacing(int spacing_khz) {
+    if (oirt_search_running_) {
+        return set_status(false, "ERR_BUSY");
+    }
+    if (fm_storage_.band_type == FM_RX_OIRT) {
+        if (spacing_khz != static_cast<int>(kOirtChannelSpacingKhz)) {
+            return set_status(false, "ERR_CNS_REG");
+        }
+        // Physical CHSPACE is only a hardware-seek parameter; keep it valid
+        // while manual tuning and software seek/scan use the 30 kHz grid.
+        return V4l2QcomBackend::set_spacing(50);
+    }
+    if (spacing_khz == static_cast<int>(kOirtChannelSpacingKhz)) {
+        return set_status(false, "ERR_CNS_REG");
+    }
+    non_oirt_spacing_khz_ = spacing_khz;
+    return V4l2QcomBackend::set_spacing(spacing_khz);
+}
+
+bool V4l2Rtc6226Backend::set_region(StartupRegion region) {
+    stop_oirt_search();
+    const bool was_oirt = fm_storage_.band_type == FM_RX_OIRT;
+    if (!V4l2QcomBackend::set_region(region)) {
+        return false;
+    }
+
+    if (region == StartupRegion::kOirt) {
+        if (!V4l2QcomBackend::set_spacing(50) ||
+            !set_v4l2_ctrl(kV4l2CtrlRdsOn, 0) ||
+            !V4l2QcomBackend::set_stereo(false)) {
+            return set_status(false, "ERR_FAILED");
+        }
+        return set_status(true, nullptr);
+    }
+
+    if (was_oirt) {
+        if (!set_v4l2_ctrl(kV4l2CtrlRdsOn, 1) ||
+            !V4l2QcomBackend::set_spacing(non_oirt_spacing_khz_) ||
+            !V4l2QcomBackend::set_stereo(requested_stereo_enabled_) ||
+            !V4l2QcomBackend::set_auto_af(requested_auto_af_enabled_)) {
+            return set_status(false, "ERR_FAILED");
+        }
+    }
+    return set_status(true, nullptr);
+}
+
+bool V4l2Rtc6226Backend::read_tuned_frequency(uint32_t *frequency_khz) {
+    if (fd_radio_ < 0 || frequency_khz == nullptr) {
+        return false;
+    }
+    struct v4l2_frequency frequency = {
+            .tuner = 0,
+            .type = V4L2_TUNER_RADIO,
+    };
+    if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_FREQUENCY, &frequency) < 0) {
+        return false;
+    }
+    *frequency_khz = freq_to_khz(frequency.frequency);
+    return true;
+}
+
+bool V4l2Rtc6226Backend::read_tuner_signal(uint32_t *signal) {
+    if (fd_radio_ < 0 || signal == nullptr) {
+        return false;
+    }
+    struct v4l2_tuner tuner = {
+            .index = 0,
+            .type = V4L2_TUNER_RADIO,
+    };
+    if (v4l2_ioctl(fd_radio_.load(), VIDIOC_G_TUNER, &tuner) < 0) {
+        return false;
+    }
+    // The RTC6226 driver's G_TUNER signal is the raw RSSI register (0..255).
+    *signal = tuner.signal;
+    return true;
+}
+
+bool V4l2Rtc6226Backend::tune_oirt_channel(uint32_t frequency_khz, bool cancellable) {
+    if (oirt_channel_index(frequency_khz) < 0 || fd_radio_ < 0) {
+        return false;
+    }
+    struct v4l2_frequency frequency = {
+            .tuner = 0,
+            .type = V4L2_TUNER_RADIO,
+            .frequency = khz_to_freq(frequency_khz),
+    };
+    if (v4l2_ioctl(fd_radio_.load(), VIDIOC_S_FREQUENCY, &frequency) < 0) {
+        const int saved_errno = errno;
+        log("search", "OIRT tune %u kHz failed errno=%d (%s)", frequency_khz, saved_errno, strerror(saved_errno));
+        return false;
+    }
+
+    for (int attempt = 0; attempt < kOirtTunePollAttempts; ++attempt) {
+        if (cancellable && oirt_search_cancelled_) {
+            return false;
+        }
+        uint32_t actual = 0;
+        if (read_tuned_frequency(&actual) && actual == frequency_khz) {
+            sleep_us(kOirtTuneSettleUs);
+            return !cancellable || !oirt_search_cancelled_;
+        }
+        sleep_us(kOirtTunePollUs);
+    }
+    return false;
+}
+
+bool V4l2Rtc6226Backend::start_oirt_search(bool scan, int direction) {
+    if (fd_radio_ < 0 || !power_on_completed_) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(oirt_worker_mutex_);
+    if (oirt_search_running_) {
+        return false;
+    }
+    if (oirt_worker_.joinable()) {
+        oirt_worker_.join();
+    }
+    oirt_search_cancelled_ = false;
+    oirt_search_is_scan_ = scan;
+    oirt_search_running_ = true;
+    try {
+        oirt_worker_ = std::thread([this, scan, direction]() {
+            run_oirt_search(scan, direction);
+        });
+    } catch (...) {
+        oirt_search_running_ = false;
+        return false;
+    }
+    return true;
+}
+
+void V4l2Rtc6226Backend::stop_oirt_search() {
+    std::thread worker;
+    {
+        std::lock_guard<std::mutex> lock(oirt_worker_mutex_);
+        oirt_search_cancelled_ = true;
+        if (oirt_worker_.joinable()) {
+            worker = std::move(oirt_worker_);
+        }
+    }
+    if (worker.joinable()) {
+        worker.join();
+    }
+    oirt_search_running_ = false;
+}
+
+void V4l2Rtc6226Backend::run_oirt_search(bool scan, int direction) {
+    uint32_t original_frequency = 0;
+    const bool have_original_frequency = read_tuned_frequency(&original_frequency);
+    int threshold = -1;
+    if (!get_v4l2_ctrl(kV4l2CtrlSignalThreshold, &threshold) || threshold < 0 || threshold > 255) {
+        log("search", "cannot read RTC6226 RSSI threshold; aborting OIRT software search");
+        if (scan) {
+            send_search_done(nullptr, 0);
+        } else {
+            send_native_event("seek_done");
+        }
+        oirt_search_running_ = false;
+        return;
+    }
+
+    if (scan) {
+        std::vector<int> stations;
+        bool in_station = false;
+        uint32_t peak_frequency = 0;
+        uint32_t peak_signal = 0;
+        for (int index = 0; index < kOirtChannelCount; ++index) {
+            if (oirt_search_cancelled_) {
+                break;
+            }
+            const uint32_t frequency = oirt_channel_frequency_khz(index);
+            if (!tune_oirt_channel(frequency)) {
+                if (!oirt_search_cancelled_) {
+                    log("search", "OIRT scan tune failed at %u kHz", frequency);
+                }
+                break;
+            }
+            uint32_t signal = 0;
+            if (!read_tuner_signal(&signal)) {
+                log("search", "OIRT scan RSSI read failed at %u kHz", frequency);
+                break;
+            }
+            if (signal >= static_cast<uint32_t>(threshold)) {
+                if (!in_station) {
+                    in_station = true;
+                    peak_frequency = frequency;
+                    peak_signal = signal;
+                } else if (signal > peak_signal) {
+                    peak_frequency = frequency;
+                    peak_signal = signal;
+                }
+            } else if (in_station) {
+                if (stations.size() < kOirtMaxSearchResults) {
+                    stations.push_back(static_cast<int>(peak_frequency));
+                    send_search_progress(static_cast<int>(stations.size()));
+                }
+                in_station = false;
+            }
+            if ((index % 10) == 0) {
+                send_search_progress(static_cast<int>(stations.size()));
+            }
+        }
+        if (in_station && stations.size() < kOirtMaxSearchResults) {
+            stations.push_back(static_cast<int>(peak_frequency));
+        }
+        if (have_original_frequency) {
+            tune_oirt_channel(snap_oirt_frequency_khz(original_frequency), false);
+        }
+        send_search_done(stations.empty() ? nullptr : stations.data(), static_cast<int>(stations.size()));
+        log("search", "OIRT software scan complete stations=%zu cancelled=%d",
+                stations.size(), oirt_search_cancelled_ ? 1 : 0);
+    } else {
+        const int start_index = have_original_frequency
+                ? nearest_oirt_channel_index(original_frequency)
+                : 0;
+        const int step_direction = direction >= 0 ? 1 : -1;
+        uint32_t found_frequency = 0;
+        for (int step = 1; step <= kOirtChannelCount; ++step) {
+            if (oirt_search_cancelled_) {
+                break;
+            }
+            int index = (start_index + step_direction * step) % kOirtChannelCount;
+            if (index < 0) {
+                index += kOirtChannelCount;
+            }
+            const uint32_t frequency = oirt_channel_frequency_khz(index);
+            if (!tune_oirt_channel(frequency)) {
+                if (!oirt_search_cancelled_) {
+                    log("search", "OIRT seek tune failed at %u kHz", frequency);
+                }
+                break;
+            }
+            uint32_t signal = 0;
+            if (!read_tuner_signal(&signal)) {
+                log("search", "OIRT seek RSSI read failed at %u kHz", frequency);
+                break;
+            }
+            if (signal >= static_cast<uint32_t>(threshold)) {
+                found_frequency = frequency;
+                break;
+            }
+        }
+
+        if (found_frequency != 0 && !oirt_search_cancelled_) {
+            tune_oirt_channel(found_frequency, false);
+            radio_state_patch_t patch = make_station_metadata_reset_patch();
+            patch.frequency_khz = static_cast<int>(found_frequency);
+            send_radio_state_patch(&patch);
+        } else if (have_original_frequency) {
+            tune_oirt_channel(snap_oirt_frequency_khz(original_frequency), false);
+        }
+        send_native_event("seek_done");
+        log("search", "OIRT software seek %s frequency=%u cancelled=%d",
+                found_frequency != 0 ? "found" : "not_found",
+                found_frequency,
+                oirt_search_cancelled_ ? 1 : 0);
+    }
+    oirt_search_running_ = false;
 }
 
 // RTC6226 exposes signal strength and actual stereo reception through
@@ -198,7 +579,8 @@ bool V4l2Rtc6226Backend::receiver_get_rmssi(int *rmssi) {
 
     // RTC6226 reports actual stereo reception in rxsubchans. Its
     // STEREO/MONO event only mirrors the configured MPX audio mode.
-    const bool stereo_available = (tuner.rxsubchans & V4L2_TUNER_SUB_STEREO) != 0;
+    const bool stereo_available = fm_storage_.band_type != FM_RX_OIRT &&
+            (tuner.rxsubchans & V4L2_TUNER_SUB_STEREO) != 0;
     const int stereo_value = stereo_available ? 1 : 0;
     const int previous_stereo = reported_stereo_.exchange(stereo_value);
 
