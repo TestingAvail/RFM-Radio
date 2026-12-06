@@ -105,6 +105,12 @@ void make_frequency_limit_by_band(radio_band_t band, band_limit_freq *limits) {
             break;
         }
 
+        case FM_RX_OIRT: {
+            limits->lower_limit = 64000;
+            limits->upper_limit = 76000;
+            break;
+        }
+
         case FM_RX_US_EUROPE:
         default: {
             limits->lower_limit = 87500;
@@ -202,6 +208,10 @@ bool V4l2QcomBackend::init() {
 
 // Enables the FM receiver with the given startup configuration.
 bool V4l2QcomBackend::enable(const StartupConfig &config) {
+    if (!supports_region(config.region)) {
+        return set_status(false, "ERR_UNSUPPORTED_REGION");
+    }
+
     if (enabled_) {
         log("enable", "rejected: already enabled");
         return set_status(false, kErrAlreadyEnabled);
@@ -360,6 +370,10 @@ bool V4l2QcomBackend::set_antenna(int antenna) {
 
 // Configures radio region, frequency bounds, and emphasis.
 bool V4l2QcomBackend::set_region(StartupRegion region) {
+    if (!supports_region(region)) {
+        return set_status(false, kErrCantSetRegion);
+    }
+
     if (command_search_busy()) {
         return set_status(false, kErrFailed);
     }

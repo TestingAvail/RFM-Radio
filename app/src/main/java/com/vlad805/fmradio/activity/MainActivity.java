@@ -783,8 +783,10 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
     private void reloadPreferences() {
         final int regionPref = mStorage.getRegion();
         final int spacingPref = mStorage.getSpacing();
+        final TunerDriver driver = TunerDriverDetector.getTunerDriver(this);
+        final int supportedRegion = BandUtils.getSupportedBand(regionPref, driver);
 
-        final BandUtils.BandLimit bandLimit = BandUtils.getBandLimit(regionPref, TunerDriverDetector.getTunerDriver(this));
+        final BandUtils.BandLimit bandLimit = BandUtils.getBandLimit(supportedRegion, driver);
         final int spacing = BandUtils.getSpacing(spacingPref);
 
         mSeek.setMinMaxValue(bandLimit.lower, bandLimit.upper, spacing);

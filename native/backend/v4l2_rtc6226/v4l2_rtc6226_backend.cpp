@@ -11,6 +11,15 @@
 namespace {
 
 constexpr Logger kRtc6226Log{"rtc6226"};
+// RW_PRIBASE (V4L2_CID_USER_BASE | 0xf000) + (DEVICEID << 4) + 9.
+constexpr uint32_t kRtc6226DeviceId = 0;
+constexpr uint32_t kRtc6226CtrlBand =
+        (V4L2_CID_USER_BASE | 0xF000) + (kRtc6226DeviceId << 4) + 9;
+static_assert(kRtc6226CtrlBand == 0x0098F909u);
+constexpr int kRtc6226Band87To108Mhz = 0;
+constexpr int kRtc6226Band76To108Mhz = 1;
+constexpr int kRtc6226Band76To91Mhz = 2;
+constexpr int kRtc6226Band64To76Mhz = 3;
 constexpr int kRtc6226TunerProbeMaxAttempts = 10;
 constexpr uint32_t kRtc6226MaxReadBytes = 256;
 
@@ -112,8 +121,41 @@ bool V4l2Rtc6226Backend::wait_for_power_on_ready() {
 
 // Updates the RTC6226 band limits while preserving the configured audmode.
 bool V4l2Rtc6226Backend::receiver_set_band(radio_band_t band) {
+    int rtc6226_band = -1;
+    switch (band) {
+        case FM_RX_US_EUROPE:
+            rtc6226_band = kRtc6226Band87To108Mhz;
+            break;
+        case FM_RX_JAPAN_STANDARD:
+            rtc6226_band = kRtc6226Band76To91Mhz;
+            break;
+        case FM_RX_JAPAN_WIDE:
+            rtc6226_band = kRtc6226Band76To108Mhz;
+            break;
+        case FM_RX_OIRT:
+            rtc6226_band = kRtc6226Band64To76Mhz;
+            break;
+        default:
+            log("v4l2", "unsupported RTC6226 band=%d", static_cast<int>(band));
+            return false;
+    }
+
+    if (!set_v4l2_ctrl(kRtc6226CtrlBand, rtc6226_band)) {
+        log("v4l2", "RTC6226 set band control failed value=%d", rtc6226_band);
+        return false;
+    }
+
     band_limit_freq limits = {};
     fill_band_limits(band, &limits);
+
+    log(
+            "setup",
+            "RTC6226 band control=0x%x value=%d lower_khz=%u upper_khz=%u",
+            kRtc6226CtrlBand,
+            rtc6226_band,
+            limits.lower_limit,
+            limits.upper_limit
+    );
 
     struct v4l2_tuner tuner = {
             .index = 0,

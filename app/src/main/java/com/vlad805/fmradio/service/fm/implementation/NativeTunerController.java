@@ -344,7 +344,8 @@ public final class NativeTunerController {
     public void applyPreference(final String key, final String value) {
         switch (key) {
             case Storage.Key.TUNER_REGION:
-                sendCommand(new Request("set_region " + TunerCommandFormat.regionName(Utils.parseInt(value))));
+                final int supportedRegion = BandUtils.getSupportedBand(Utils.parseInt(value), mDriverKind);
+                sendCommand(new Request("set_region " + TunerCommandFormat.regionName(supportedRegion)));
                 break;
             case Storage.Key.TUNER_SPACING:
                 sendCommand(new Request("set_spacing " + TunerCommandFormat.spacingKhz(Utils.parseInt(value))));
@@ -517,7 +518,7 @@ public final class NativeTunerController {
     }
 
     private void enableImpl(final Callback<Void> callback) {
-        final int region = mStorage.getRegion();
+        final int region = BandUtils.getSupportedBand(mStorage.getRegion(), mDriverKind);
         final int frequency = getStartupFrequency(region);
         final int spacing = mStorage.getSpacing();
         final boolean stereo = mStorage.isStereoEnabled();
@@ -848,8 +849,9 @@ public final class NativeTunerController {
     }
 
     private int getStartupFrequency(final int region) {
+        final int supportedRegion = BandUtils.getSupportedBand(region, mDriverKind);
         final int savedFrequency = mStorage.getLastFrequency();
-        final BandUtils.BandLimit band = BandUtils.getBandLimit(region, TunerDriverDetector.getTunerDriver(mContext));
+        final BandUtils.BandLimit band = BandUtils.getBandLimit(supportedRegion, mDriverKind);
 
         return Math.max(band.lower, Math.min(savedFrequency, band.upper));
     }

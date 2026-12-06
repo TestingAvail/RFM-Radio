@@ -35,6 +35,10 @@ TEST(StartupConfigTest, ParsesAllRegionsAndSpacingValues) {
             "enable", "freq=108000", "region=jp_wide", "spacing=200",
             "stereo=1", "soft_mute=1", "antenna=2", "af=1",
     };
+    const std::vector<std::string> oirt = {
+            "enable", "freq=64000", "region=oirt", "spacing=50",
+            "stereo=1", "soft_mute=1", "antenna=0", "af=0",
+    };
     StartupConfig config;
 
     ASSERT_TRUE(parse_startup_config(united_states, &config));
@@ -51,6 +55,11 @@ TEST(StartupConfigTest, ParsesAllRegionsAndSpacingValues) {
     ASSERT_TRUE(parse_startup_config(japan_wide, &config));
     EXPECT_EQ(config.region, StartupRegion::kJapanWide);
     EXPECT_EQ(config.spacing_khz, 200);
+
+    ASSERT_TRUE(parse_startup_config(oirt, &config));
+    EXPECT_EQ(config.region, StartupRegion::kOirt);
+    EXPECT_EQ(config.frequency_khz, 64000u);
+    EXPECT_EQ(config.spacing_khz, 50);
 }
 
 TEST(StartupConfigTest, RejectsMissingParameter) {
@@ -116,6 +125,8 @@ TEST(StartupConfigTest, RejectsFrequencyOutsideRegion) {
             {"enable", "freq=76000", "region=eu", "spacing=100", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
             {"enable", "freq=76000", "region=us", "spacing=200", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
             {"enable", "freq=108000", "region=jp", "spacing=100", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
+            {"enable", "freq=76001", "region=oirt", "spacing=50", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
+            {"enable", "freq=63999", "region=oirt", "spacing=50", "stereo=1", "soft_mute=1", "antenna=0", "af=0"},
     };
     StartupConfig config;
 
@@ -136,6 +147,8 @@ TEST(StartupConfigTest, ParsesRuntimeRegionAndSpacingValues) {
     EXPECT_EQ(region, StartupRegion::kJapan);
     EXPECT_TRUE(parse_region_name("jp_wide", &region));
     EXPECT_EQ(region, StartupRegion::kJapanWide);
+    EXPECT_TRUE(parse_region_name("oirt", &region));
+    EXPECT_EQ(region, StartupRegion::kOirt);
     EXPECT_FALSE(parse_region_name("1", &region));
 
     EXPECT_TRUE(parse_spacing_khz("50", &spacing_khz));

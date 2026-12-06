@@ -20,6 +20,9 @@ public:
     virtual ~Backend() = default;
 
     virtual BackendKind kind() const = 0;
+    virtual bool supports_region(StartupRegion region) const {
+        return region != StartupRegion::kOirt;
+    }
     virtual bool init() = 0;
     virtual bool enable(const StartupConfig &config) = 0;
     virtual bool disable() = 0;

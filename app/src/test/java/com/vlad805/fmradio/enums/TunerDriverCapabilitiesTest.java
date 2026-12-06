@@ -4,6 +4,7 @@ import com.vlad805.fmradio.preferences.BandUtils;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -91,6 +92,39 @@ public class TunerDriverCapabilitiesTest {
         final BandUtils.BandLimit defaultJpWide = BandUtils.getBandLimit(BandUtils.BAND_JAPAN_WIDE, TunerDriver.NONE);
         assertEquals(76000, defaultJpWide.lower);
         assertEquals(108000, defaultJpWide.upper);
+    }
+
+    @Test
+    public void oirtIsSupportedOnlyByRtc6226() {
+        assertTrue(TunerDriver.V4L2_RTC6226.supportsOirtBand());
+        assertTrue(TunerDriver.V4L2_RTC6226.supportsBand(BandUtils.BAND_OIRT));
+        assertFalse(TunerDriver.V4L2_QCOM.supportsOirtBand());
+        assertFalse(TunerDriver.V4L2_EXYNOS.supportsOirtBand());
+        assertFalse(TunerDriver.HAL_HELIUM.supportsOirtBand());
+        assertFalse(TunerDriver.NONE.supportsOirtBand());
+
+        assertEquals(64000, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226).lower);
+        assertEquals(76000, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226).upper);
+        assertEquals(87500, BandUtils.getBandLimit(BandUtils.BAND_OIRT, TunerDriver.V4L2_QCOM).lower);
+        assertFalse(TunerDriver.V4L2_RTC6226.supportsBand(BandUtils.BAND_JAPAN_STANDARD));
+        assertEquals(BandUtils.BAND_EUROPE, BandUtils.getSupportedBand(BandUtils.BAND_OIRT, TunerDriver.V4L2_QCOM));
+        assertEquals(BandUtils.BAND_OIRT, BandUtils.getSupportedBand(BandUtils.BAND_OIRT, TunerDriver.V4L2_RTC6226));
+    }
+
+    @Test
+    public void supportedBandListsAreBackendSpecific() {
+        assertArrayEquals(
+                new int[]{BandUtils.BAND_EUROPE, BandUtils.BAND_JAPAN_WIDE, BandUtils.BAND_OIRT},
+                TunerDriver.V4L2_RTC6226.getSupportedBands()
+        );
+        assertArrayEquals(
+                new int[]{BandUtils.BAND_EUROPE, BandUtils.BAND_JAPAN_STANDARD, BandUtils.BAND_JAPAN_WIDE, BandUtils.BAND_US},
+                TunerDriver.V4L2_QCOM.getSupportedBands()
+        );
+        assertArrayEquals(
+                new int[]{BandUtils.BAND_EUROPE, BandUtils.BAND_JAPAN_STANDARD, BandUtils.BAND_US},
+                TunerDriver.V4L2_EXYNOS.getSupportedBands()
+        );
     }
 
     @Test

@@ -20,6 +20,11 @@ public:
         return BackendKind::kV4l2Exynos;
     }
 
+    bool supports_region(StartupRegion region) const override {
+        return region != StartupRegion::kJapanWide &&
+               Backend::supports_region(region);
+    }
+
     bool init() override;
     bool enable(const StartupConfig &config) override;
     bool disable() override;

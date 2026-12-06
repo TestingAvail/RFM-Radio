@@ -71,7 +71,9 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		final Storage storage = Storage.get(context);
 		final TunerDriver driver = TunerDriverDetector.getTunerDriver(context);
 
-		if (
+		if (driver.hasKnownCapabilities() && storage.getRegion() == BandUtils.BAND_OIRT && !driver.supportsOirtBand()) {
+			storage.setRegion(BandUtils.BAND_EUROPE);
+		} else if (
 				driver.hasKnownCapabilities() &&
 				!driver.supportsJapanWide() &&
 				storage.getRegion() == BandUtils.BAND_JAPAN_WIDE
@@ -178,14 +180,22 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 			return;
 		}
 
-		if (!driver.supportsJapanWide()) {
-			final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
-			if (region != null) {
-				region.setEntries(R.array.pref_tuner_region_entries_narrow_japan);
-				region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan);
-				if (String.valueOf(BandUtils.BAND_JAPAN_WIDE).equals(region.getValue())) {
-					region.setValue(String.valueOf(BandUtils.BAND_JAPAN_STANDARD));
-				}
+		final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
+		if (region != null && driver == TunerDriver.V4L2_RTC6226) {
+			region.setEntries(R.array.pref_tuner_region_entries_rtc6226);
+			region.setEntryValues(R.array.pref_tuner_region_values_rtc6226);
+			if (!driver.supportsBand(Storage.get(requireContext()).getRegion())) {
+				region.setValue(String.valueOf(BandUtils.BAND_EUROPE));
+			}
+		} else if (region != null && !driver.supportsOirtBand() && Storage.get(requireContext()).getRegion() == BandUtils.BAND_OIRT) {
+			region.setValue(String.valueOf(BandUtils.BAND_EUROPE));
+		}
+
+		if (driver != TunerDriver.V4L2_RTC6226 && !driver.supportsJapanWide() && region != null) {
+			region.setEntries(R.array.pref_tuner_region_entries_narrow_japan);
+			region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan);
+			if (String.valueOf(BandUtils.BAND_JAPAN_WIDE).equals(region.getValue())) {
+				region.setValue(String.valueOf(BandUtils.BAND_JAPAN_STANDARD));
 			}
 		}
 

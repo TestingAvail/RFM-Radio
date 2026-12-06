@@ -11,18 +11,20 @@ The current design exposes a single native executable per ABI:
 - `app/src/main/assets/fmbin-armv7a`
 - `app/src/main/assets/fmbin-aarch64`
 
-Internally, that executable contains three backend implementations:
+Internally, that executable contains four backend implementations:
 
 - `hal_helium`: talks to Qualcomm's newer FM stack through `fm_helium.so`
+- `v4l2_rtc6226`: talks directly to `/dev/radio0` through the Richwave RTC6226 V4L2 driver
 - `v4l2_qcom`: talks directly to `/dev/radio0` through Qualcomm's V4L2-based FM driver (`iris` / `tavarua`)
 - `v4l2_exynos`: talks directly to `/dev/radio0` through Samsung's Exynos `s610-radio` V4L2 driver
 
 At runtime the executable auto-detects which backend to use:
 
-1. If `/sys/class/video4linux/radio0/name` contains `iris` or `tavarua` (case-insensitive) alongside `/dev/radio0` (or the sysfs name node is absent while `/dev/radio0` exists), it selects `v4l2_qcom`.
-2. Otherwise, if the sysfs name contains `s610` alongside `/dev/radio0`, it selects `v4l2_exynos`.
-3. Otherwise, if `fm_helium.so` is present in one of the known vendor/system locations, it selects `hal_helium`.
-4. Otherwise, initialization fails and the Java layer treats the device as unsupported.
+1. If `/sys/class/video4linux/radio0/name` contains `rtc6226` alongside `/dev/radio0`, it selects `v4l2_rtc6226`.
+2. Otherwise, if the name contains `iris` or `tavarua` (case-insensitive) alongside `/dev/radio0` (or the sysfs name node is absent while `/dev/radio0` exists), it selects `v4l2_qcom`.
+3. Otherwise, if the name contains `s610` alongside `/dev/radio0`, it selects `v4l2_exynos`.
+4. Otherwise, if `fm_helium.so` is present in one of the known vendor/system locations, it selects `hal_helium`.
+5. Otherwise, initialization fails and the Java layer treats the device as unsupported.
 
 ## Directory Layout
 
@@ -37,6 +39,7 @@ At runtime the executable auto-detects which backend to use:
 - [`ctl_json.cpp`](ctl_json.cpp): response and event JSON serialization
 - [`types.h`](types.h): shared primitive typedefs and boolean compatibility helpers
 - [`backend/v4l2_base`](backend/v4l2_base): shared V4L2 base class (`V4l2BackendBase`)
+- [`backend/v4l2_rtc6226`](backend/v4l2_rtc6226): Richwave RTC6226 V4L2 backend (`V4l2Rtc6226Backend`)
 - [`backend/v4l2_qcom`](backend/v4l2_qcom): Qualcomm V4L2 backend (`V4l2QcomBackend`)
 - [`backend/v4l2_exynos`](backend/v4l2_exynos): Samsung Exynos S610 V4L2 backend (`V4l2ExynosBackend`)
 - [`backend/hal_helium`](backend/hal_helium): Qualcomm FM HAL / `fm_helium.so` backend (`HeliumBackend`)
@@ -80,7 +83,7 @@ server writes the result to stdout as JSON with the original request ID.
 
 ### 4. Event Delivery
 
-Both backends send partial state patches and lifecycle/search events through the
+All backend implementations send partial state patches and lifecycle/search events through the
 shared JSON writer in [`ctl_server.cpp`](ctl_server.cpp). Writes are serialized
 because vendor callback threads can emit events while the command thread emits
 a response. Native diagnostics go to stderr so stdout remains protocol-only.
@@ -97,7 +100,7 @@ or `false`). A station reset turns an active flag off with `false`.
 The unified binary accepts the same external command API used before the merge:
 
 - `init`
-- `enable freq=<khz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<value> af=<0|1>`
+- `enable freq=<khz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<value> af=<0|1>`
 - `disable`
 - `shutdown`
 - `setfreq <khz>`
@@ -110,7 +113,7 @@ The unified binary accepts the same external command API used before the merge:
 - `set_volume <0..15>`
 - `set_force_use <usage> <config>`
 - `set_antenna <value>`
-- `set_region <eu|us|jp|jp_wide>`
+- `set_region <eu|us|jp|jp_wide|oirt>`
 - `set_spacing <50|100|200>`
 - `searchhw`
 - `search_cancel`
@@ -128,7 +131,10 @@ The named `enable` parameters are mandatory and may appear in any order. The
 command applies the complete tuner configuration and initial frequency before
 returning. The individual setup commands remain available for runtime changes.
 Emphasis and RDS standard are derived from `region`: Europe uses 50 us/RDS,
-United States uses 75 us/RBDS, and both Japanese profiles use 50 us/RDS.
+United States uses 75 us/RBDS, and both Japanese profiles use 50 us/RDS. OIRT
+(64–76 MHz, 50 us/RDS) is available only on `v4l2_rtc6226`, where the private
+RTC6226 band control selects hardware band value `3`. Qualcomm, Exynos, and
+Helium reject the OIRT region.
 
 ## Build
 

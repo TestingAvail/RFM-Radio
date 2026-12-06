@@ -18,6 +18,12 @@ public:
         return BackendKind::kV4l2Rtc6226;
     }
 
+    bool supports_region(StartupRegion region) const override {
+        return region == StartupRegion::kEurope ||
+               region == StartupRegion::kJapanWide ||
+               region == StartupRegion::kOirt;
+    }
+
     bool enable(const StartupConfig &config) override;
     bool request_signal_metric() override;
 

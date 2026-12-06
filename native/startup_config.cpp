@@ -55,6 +55,8 @@ bool parse_region_name(std::string_view value, StartupRegion *region) {
         *region = StartupRegion::kJapan;
     } else if (value == "jp_wide") {
         *region = StartupRegion::kJapanWide;
+    } else if (value == "oirt") {
+        *region = StartupRegion::kOirt;
     } else {
         return false;
     }
@@ -109,7 +111,7 @@ bool parse_startup_config(
                 return fail(error, "duplicate freq");
             }
 
-            if (!parse_int(value, &frequency) || frequency < 76000 || frequency > 108000) {
+            if (!parse_int(value, &frequency) || frequency < 64000 || frequency > 108000) {
                 return fail(error, "invalid freq");
             }
 

@@ -26,6 +26,18 @@
         <item>4</item>
     </string-array>
 
+    <string-array name="pref_tuner_region_entries_rtc6226" translatable="false">
+        <item>Standard (87.5-108.0 MHz, 50µs)</item>
+        <item>Japan Wide (76-108 MHz, 50µs)</item>
+        <item>OIRT / УКВ (64.0-76.0 MHz, 50µs)</item>
+    </string-array>
+
+    <string-array name="pref_tuner_region_values_rtc6226" translatable="false">
+        <item>1</item>
+        <item>3</item>
+        <item>5</item>
+    </string-array>
+
     <string-array name="pref_tuner_spacing_entries" translatable="false">
         <item>50 kHz</item>
         <item>100 kHz</item>

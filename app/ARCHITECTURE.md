@@ -197,10 +197,7 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
   `MAX_IMPORT_BYTES`, name sanitizing, `_N` uniquification),
   `exportList`/`exportAllLists` (ZIP), `migrateLegacyFavorites()` from
   `/sdcard/RFM/favorites`.
-- `enums/TunerDriver.java` — `V4L2_QCOM` / `V4L2_EXYNOS` / `HAL_HELIUM` / `NONE`,
-  carrying backend capability flags (`hasKnownCapabilities`, `supportsSoftMute`,
-  `supportsNotchFilter`, `supportsAntenna`, `supportsAutoAf`,
-  `supportsJapanWide`, `supportsStereoDetection`, `getJapanStandardUpperKhz`).
+- `enums/TunerDriver.java` — `V4L2_QCOM` / `V4L2_RTC6226` / `V4L2_EXYNOS` / `HAL_HELIUM` / `NONE`, carrying backend capability flags (`hasKnownCapabilities`, `supportsSoftMute`, `supportsNotchFilter`, `supportsAntenna`, `supportsAutoAf`, `supportsJapanWide`, `supportsStereoDetection`, `supportsOirtBand`, `getSupportedBands`, `getJapanStandardUpperKhz`).
 
 ## service/fm/ Contract
 
@@ -534,8 +531,7 @@ theme uses `res/layout/pref_row.xml` for section links and settings, with
 themed circular icons and a trailing Material switch for toggle settings.
 Section navigation slides and fades the list with a horizontal Material
 shared-axis transition. Back reverses the motion under the fixed toolbar.
-The fragment applies `TunerDriver` capability gating (disabling unsupported options and
-filtering Exynos to narrow 76–90 MHz Japan band), antenna numeric validation,
+The fragment applies `TunerDriver` capability gating (disabling unsupported options, filtering Exynos to narrow 76–90 MHz Japan band, and exposing EU / Japan Wide / OIRT only on RTC6226), antenna numeric validation,
 pre-roll warning/permission prompt, and version check clicks in Java.
 Categories: Tuner, RDS, Recording, App, Notifications, Info. Store: standard
 AndroidX `DefaultSharedPreferences` wrapped by typed getters/setters on
@@ -546,7 +542,7 @@ inside `Storage.java`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `tuner_region` | `"1"` (1) | 1=EU, 2=JP std, 3=JP wide, 4=US |
+| `tuner_region` | `"1"` (1) | 1=EU, 2=JP std, 3=JP wide, 4=US, 5=OIRT (RTC6226 only) |
 | `tuner_spacing` | `"2"` (2) | 1=50, 2=100, 3=200 kHz |
 | `tuner_stereo` | true | stereo mode |
 | `tuner_soft_mute` | true | weak-signal attenuation |

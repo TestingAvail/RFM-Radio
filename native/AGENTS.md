@@ -17,7 +17,7 @@ main/cpp` builds the app’s MP3 and Opus recording encoders.
 | `backend_factory.cpp` | Runtime backend detection and process-global singleton |
 | `backend/v4l2_base/` | Abstract V4L2 base class (`V4l2BackendBase`) |
 | `backend/v4l2_qcom/` | Qualcomm V4L2 backend. `v4l2_qcom_events.cpp` handles the Tavarua event queue and reads the associated driver buffers. |
-| `backend/v4l2_rtc6226/` | Richwave RTC6226 V4L2 subclass (`V4l2Rtc6226Backend : public V4l2QcomBackend`) for standalone I2C startup, FIFO-indexed `read()` ABI, tuner range preservation, and `rxsubchans` stereo status (`BackendKind::kV4l2Rtc6226`, protocol token `v4l2_rtc6226`). |
+| `backend/v4l2_rtc6226/` | Richwave RTC6226 V4L2 subclass (`V4l2Rtc6226Backend : public V4l2QcomBackend`) for standalone I2C startup, FIFO-indexed `read()` ABI, tuner range preservation, `rxsubchans` stereo status, and RTC6226-specific band control (`BackendKind::kV4l2Rtc6226`, protocol token `v4l2_rtc6226`). |
 | `backend/v4l2_exynos/` | Samsung Exynos S610 V4L2 backend, driver controls and raw RDS block decoder (`s610_rds_decoder.cpp`) |
 | `backend/hal_helium/` | Qualcomm Helium backend (`hal_helium_backend.cpp`, `hal_helium_types.h`) |
 | `backend/qcom_fm_controls.h` | Shared Qualcomm V4L2 control IDs |
@@ -59,25 +59,29 @@ Device log evidence lives in `tmp/` and `log.log`; `logcat.sh` captures more.
 ## Backends
 
 `main()` detects the backend kind for the ready message. Passing `--probe`
-prints the backend name (`v4l2_qcom`, `v4l2_exynos`, `hal_helium`, or `none`)
+prints the backend name (`v4l2_qcom`, `v4l2_rtc6226`, `v4l2_exynos`, `hal_helium`, or `none`)
 to stdout and exits immediately without entering the command loop (used by the
 Java onboarding wizard). The first command that
 needs the backend creates its process-global instance. Detection follows this order:
 
-1. `/sys/class/video4linux/radio0/name` contains `iris` or `tavarua` (case-insensitive) with `/dev/radio0` present, or sysfs name node is absent while `/dev/radio0` exists → `kV4l2Qcom`
+1. `/sys/class/video4linux/radio0/name` contains `rtc6226` with `/dev/radio0` present → `kV4l2Rtc6226`; `iris` or `tavarua` (case-insensitive) → `kV4l2Qcom` (legacy fallback when the sysfs name node is absent and `/dev/radio0` exists)
 2. name contains `s610` with `/dev/radio0` present → `kV4l2Exynos` (Samsung Exynos S610; protocol token `v4l2_exynos`)
 3. other names (such as `si4709`) or empty name fail V4L2 matching and fall through to: `fm_helium.so` in known vendor/system/odm locations → `kHelium` (`dlopen`)
 4. else no backend → `ERR_UNSUPPORTED`
 
 Regions: `eu`/`us` 87500–108000 kHz, `jp` 76000–95000, `jp_wide`
-76000–108000. V4L2 frequency units are 62.5 Hz; the protocol carries kHz.
+76000–108000, and `oirt` 64000–76000 (RTC6226 only). RTC6226 accepts
+`eu`, `jp_wide`, and `oirt`; Exynos excludes `jp_wide`; all generic
+backends reject `oirt` through `Backend::supports_region`. RTC6226 maps OIRT
+to `FMBAND_64_76_MHZ` (control value `3`, control ID `0x0098f909`).
+V4L2 low-frequency units are 62.5 Hz (`kHz * 16`); the protocol carries kHz.
 
 ## Protocol
 
 Transport: stdin frames `<request-id>\t<command>\n` (UTF-8, trailing `\r`
 tolerated, frames over 4096 bytes terminate the loop); stdout carries one
 JSON object per line; stderr is diagnostics → logcat tag `RFM-QCOM`. Ready
-handshake: `{"type":"ready","pid":N,"backend":"v4l2_qcom"|"v4l2_exynos"|"hal_helium"|"none"}`. Responses:
+handshake: `{"type":"ready","pid":N,"backend":"v4l2_qcom"|"v4l2_rtc6226"|"v4l2_exynos"|"hal_helium"|"none"}`. Responses:
 `{"type":"response","id":N,"ok":true,"data":"ok"}`. `make_ok()` delays the
 success response by 300 ms intentionally — do not remove it. Java matches
 success by a `"ok"` prefix on `data`, not by the `ok` field.
@@ -94,12 +98,13 @@ On Qualcomm V4L2, `jump` returns the target accepted by `VIDIOC_S_FREQUENCY`.
 `enable` is strict — exactly seven unique named parameters, any order:
 
 ```text
-enable freq=<kHz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> \
+enable freq=<kHz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> \
        stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>
 ```
 
-Unknown/duplicate keys, bad booleans/spacing/antenna/region, or an initial
-frequency outside the region are rejected (`ERR_IVD_CFG`). Other numeric
+Unknown/duplicate keys, bad booleans/spacing/antenna/region, unsupported
+backend/region combinations, or an initial frequency outside the region are
+rejected (`ERR_IVD_CFG` / `ERR_UNSUPPORTED`). Other numeric
 commands go through `atoi` — invalid text silently becomes zero.
 
 Events: partial `state` patches (frequency, stereo, rmssi, sinr, ps, rt, pi,
@@ -222,12 +227,14 @@ request frames (`ctl_protocol_test`), command routing, validation and replies
 (`command_router_test`), startup config (`startup_config_test`),
 backend allowlist classification (`backend_factory_test`), region profiles, frequency formatting, shared and V4L2 scan state (`v4l2_scan_state_test`),
 V4L2 Qcom lifecycle and metric switching (`v4l2_qcom_lifecycle_test`),
+RTC6226 OIRT band control and tuner bounds (`v4l2_rtc6226_backend_test`),
 Helium shutdown state machine (`hal_shutdown_test`) and metric switching
 (`hal_metric_test`) with injected vendor interfaces, RMSSI decoding
 (`rmssi_test.cpp`), and polling deadlines (`periodic_deadline_test.cpp`).
 
-Not covered: process transport,
-`dlopen`/ABI compatibility, ioctls, event threads, device end-to-end.
+Not covered: process transport, `dlopen`/ABI compatibility, hardware ioctl
+behavior beyond the injected RTC6226 band setup seam, event threads, and
+device end-to-end.
 
 ## Full Specification
 

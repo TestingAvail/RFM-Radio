@@ -40,6 +40,15 @@ constexpr RegionProfile kJapanWideProfile = {
         .helium_region = 3,
 };
 
+constexpr RegionProfile kOirtProfile = {
+        .lower_frequency_khz = 64000,
+        .upper_frequency_khz = 76000,
+        .emphasis = kFmEmphasis50Microseconds,
+        .rds_standard = kFmRdsStandardRds,
+        .legacy_band = 5,
+        .helium_region = 1,
+};
+
 }  // namespace
 
 const RegionProfile &get_region_profile(StartupRegion region) {
@@ -52,6 +61,9 @@ const RegionProfile &get_region_profile(StartupRegion region) {
 
         case StartupRegion::kJapanWide:
             return kJapanWideProfile;
+
+        case StartupRegion::kOirt:
+            return kOirtProfile;
 
         case StartupRegion::kEurope:
         default:
@@ -69,6 +81,9 @@ const char *get_region_name(StartupRegion region) {
 
         case StartupRegion::kJapanWide:
             return "jp_wide";
+
+        case StartupRegion::kOirt:
+            return "oirt";
 
         case StartupRegion::kEurope:
         default:

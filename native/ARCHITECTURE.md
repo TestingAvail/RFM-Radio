@@ -194,7 +194,7 @@ send "init" with a 10 second timeout
 Normal enable sequence sends one complete command assembled from preferences:
 
 ```text
-enable freq=<kHz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> \
+enable freq=<kHz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> \
        stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>
 ```
 
@@ -404,16 +404,17 @@ vendor callbacks may emit events concurrently with command responses.
 `backend_factory.cpp` checks in this order and logs the observed `radio0`
 driver name once on stderr (`drv/detect`):
 
-1. `/sys/class/video4linux/radio0/name` (when readable) must contain `iris` or
-   `tavarua` (case-insensitive) alongside `/dev/radio0` to select legacy
-   (`BackendKind::kV4l2Qcom`). If the sysfs name node is absent while
-   `/dev/radio0` exists, legacy fallback is retained for older kernels.
-2. A name containing `s610` alongside `/dev/radio0` selects Samsung Exynos S610
+1. `/sys/class/video4linux/radio0/name` containing `rtc6226` alongside
+   `/dev/radio0` selects `BackendKind::kV4l2Rtc6226` before the Qualcomm match.
+2. A name containing `iris` or `tavarua` (case-insensitive) alongside
+   `/dev/radio0` selects legacy (`BackendKind::kV4l2Qcom`). If the sysfs name
+   node is absent while `/dev/radio0` exists, legacy Qualcomm fallback is retained.
+3. A name containing `s610` alongside `/dev/radio0` selects Samsung Exynos S610
    (`BackendKind::kV4l2Exynos`, protocol token `v4l2_exynos`).
-3. Other names (`si4709`, etc.) or empty names do not select a V4L2 backend and
+4. Other names (`si4709`, etc.) or empty names do not select a V4L2 backend and
    fall through. Existence of `fm_helium.so` in known vendor, system vendor,
    system_ext, or ODM 32/64-bit locations selects HAL (`BackendKind::kHelium`).
-4. Otherwise no backend is available (`BackendKind::kNone` / `ERR_UNSUPPORTED`).
+5. Otherwise no backend is available (`BackendKind::kNone` / `ERR_UNSUPPORTED`).
 
 Detection tests file existence and the sysfs driver name string only. It does not prove that `/dev/radio0` can
 be opened or that the HAL ABI is compatible.
@@ -430,9 +431,15 @@ not guarantee successful loading under Android linker namespace rules.
 | `us` | 87500-108000 | 75 us | RBDS | 1 | 0 |
 | `jp` | 76000-95000 | 50 us | RDS | 2 | 2 |
 | `jp_wide` | 76000-108000 | 50 us | RDS | 3 | 3 |
+| `oirt` | 64000-76000 | 50 us | RDS | 5 | — |
 
-Changing region at runtime also updates emphasis and RDS standard. Both
-adapters clamp the current frequency to the new limits when necessary.
+Changing region at runtime also updates emphasis and RDS standard. Backends
+clamp the current frequency to the selected limits when necessary. OIRT is
+accepted only by `BackendKind::kV4l2Rtc6226`; Qualcomm V4L2, Exynos, and Helium
+reject it through the common `Backend::supports_region()` contract. On RTC6226,
+region value `5` selects `FMBAND_64_76_MHZ` (driver band value `3`) using
+`V4L2_CID_PRIVATE_CSR0_BAND` (`0x0098f909`). That control configures the driver's
+seek limits (76.0 MHz upper, 64.0 MHz lower).
 
 Reverse-engineering notes in `native/.ideas/region.md` report that a stock FM2
 application was observed writing vendor region `4` while controlling actual
@@ -781,14 +788,17 @@ The low-level layer uses:
 | Operation | API |
 | --- | --- |
 | Private controls | `VIDIOC_S_CTRL` |
-| Band | `VIDIOC_S_TUNER` |
+| Band | Qualcomm `VIDIOC_S_TUNER` plus private band control; RTC6226 `VIDIOC_S_CTRL` (`V4L2_CID_PRIVATE_CSR0_BAND`, `0x0098f909`) followed by `VIDIOC_S_TUNER` |
 | Tune/get frequency | `VIDIOC_S_FREQUENCY` / `VIDIOC_G_FREQUENCY` |
 | RMSSI | `VIDIOC_G_TUNER.signal` |
 | Stereo mode | `VIDIOC_S_TUNER.audmode` |
 | Seek/search | `VIDIOC_S_HW_FREQ_SEEK` |
 | RDS and event buffers | `VIDIOC_DQBUF` |
 
-Frequency conversion uses V4L2 units of 62.5 Hz.
+Frequency conversion uses V4L2 low-frequency units of 62.5 Hz. The shared
+`khz_to_freq()` multiplies kHz by 16 (64,000 kHz → 1,024,000 V4L2 units), and
+`freq_to_khz()` reverses that conversion. RTC6226 OIRT tuning uses this same
+`VIDIOC_S_FREQUENCY` conversion; no 76/87.5 MHz software clamp is applied.
 
 `TAVARUA_EVT_TUNE_SUCC` publishes the new frequency and immediately reads one
 RMSSI sample. Sequential full scans skip this one-shot while their scan state
@@ -1071,7 +1081,8 @@ Host-side GoogleTest is enabled with `RFM_NATIVE_TESTS=ON`. Current tests cover:
   overrides (`tests/v4l2_qcom_lifecycle_test.cpp`)
 - HAL signal-metric switching, sync/async SINR fallback, recovery clears, and
   skipped-poll preservation (`tests/hal_metric_test.cpp`)
-- Backend detection allowlist/fallback matrix (`tests/backend_factory_test.cpp`)
+- Backend detection allowlist/fallback and backend-specific region capability matrix (`tests/backend_factory_test.cpp`)
+- RTC6226 OIRT band-control ID/value and V4L2 tuner range (`tests/v4l2_rtc6226_backend_test.cpp`)
 - region profiles and frequency clamping
 - frequency-list formatting
 - shared sequential-scan result collection
@@ -1085,7 +1096,7 @@ Current host tests do not cover:
 - standard-I/O process transport and EOF-driven shutdown
 - `dlopen` and vendor ABI compatibility
 - device HAL callback lifecycle or HAL scan state machine
-- legacy ioctl and event-thread behavior
+- hardware ioctl behavior beyond the injected RTC6226 band setup test and legacy event-thread behavior
 - synchronization, shutdown, or Android/native end-to-end behavior
 
 After parser, config, region, or JSON changes, run:

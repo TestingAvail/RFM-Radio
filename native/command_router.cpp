@@ -94,7 +94,10 @@ response_t handle_enable(const CommandContext &command) {
     }
 
     Backend *backend = command.get_backend();
-    if (backend == nullptr || !backend->enable(config)) {
+    if (backend == nullptr || !backend->supports_region(config.region)) {
+        return make_error(kErrUnsupported);
+    }
+    if (!backend->enable(config)) {
         return make_backend_error(backend);
     }
     return make_ok();
@@ -194,7 +197,10 @@ response_t handle_region(const CommandContext &command) {
     }
 
     Backend *backend = command.get_backend();
-    if (backend == nullptr || !backend->set_region(region)) {
+    if (backend == nullptr || !backend->supports_region(region)) {
+        return make_error(kErrUnsupported);
+    }
+    if (!backend->set_region(region)) {
         return make_backend_error(backend);
     }
     return make_ok();

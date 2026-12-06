@@ -14,6 +14,8 @@ final class TunerCommandFormat {
                 return "jp_wide";
             case 4:
                 return "us";
+            case 5:
+                return "oirt";
             case 1:
             default:
                 return "eu";

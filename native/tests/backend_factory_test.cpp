@@ -63,6 +63,30 @@ TEST(BackendFactoryTest, KeepsLegacyFallbackOnlyWhenSysfsNameIsAbsent) {
     EXPECT_EQ(classify_backend_kind("radio-iris", false, false), BackendKind::kNone);
 }
 
+TEST(BackendFactoryTest, ExposesOnlySupportedRegionsPerBackend) {
+    Backend *rtc6226 = create_backend(BackendKind::kV4l2Rtc6226);
+    EXPECT_TRUE(rtc6226->supports_region(StartupRegion::kEurope));
+    EXPECT_TRUE(rtc6226->supports_region(StartupRegion::kJapanWide));
+    EXPECT_TRUE(rtc6226->supports_region(StartupRegion::kOirt));
+    EXPECT_FALSE(rtc6226->supports_region(StartupRegion::kJapan));
+    EXPECT_FALSE(rtc6226->supports_region(StartupRegion::kUnitedStates));
+
+    Backend *qcom = create_backend(BackendKind::kV4l2Qcom);
+    EXPECT_TRUE(qcom->supports_region(StartupRegion::kEurope));
+    EXPECT_TRUE(qcom->supports_region(StartupRegion::kJapan));
+    EXPECT_TRUE(qcom->supports_region(StartupRegion::kJapanWide));
+    EXPECT_FALSE(qcom->supports_region(StartupRegion::kOirt));
+
+    Backend *exynos = create_backend(BackendKind::kV4l2Exynos);
+    EXPECT_TRUE(exynos->supports_region(StartupRegion::kEurope));
+    EXPECT_TRUE(exynos->supports_region(StartupRegion::kJapan));
+    EXPECT_FALSE(exynos->supports_region(StartupRegion::kJapanWide));
+    EXPECT_FALSE(exynos->supports_region(StartupRegion::kOirt));
+
+    Backend *helium = create_backend(BackendKind::kHelium);
+    EXPECT_FALSE(helium->supports_region(StartupRegion::kOirt));
+}
+
 TEST(BackendFactoryTest, FormatsProtocolBackendNames) {
     EXPECT_STREQ(backend_kind_name(BackendKind::kV4l2Qcom), "v4l2_qcom");
     EXPECT_STREQ(backend_kind_name(BackendKind::kV4l2Rtc6226), "v4l2_rtc6226");

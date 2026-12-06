@@ -20,6 +20,7 @@ public class BandUtils {
     public static final int BAND_JAPAN_STANDARD = 2;
     public static final int BAND_JAPAN_WIDE = 3;
     public static final int BAND_US = 4;
+    public static final int BAND_OIRT = 5;
 
     public static final int SPACING_50kHz = 1;
     public static final int SPACING_100kHz = 2;
@@ -29,6 +30,7 @@ public class BandUtils {
     private static final BandLimit LIMIT_JP_STD = new BandLimit(76000, 95000);
     private static final BandLimit LIMIT_JP_STD_NARROW = new BandLimit(76000, 90000);
     private static final BandLimit LIMIT_JP_WIDE = new BandLimit(76000, 108000);
+    private static final BandLimit LIMIT_OIRT = new BandLimit(64000, 76000);
 
     public static BandLimit getBandLimit(final int type) {
         return getBandLimit(type, null);
@@ -36,6 +38,9 @@ public class BandUtils {
 
     public static BandLimit getBandLimit(final int type, final TunerDriver driver) {
         final boolean hasDriver = driver != null && driver.hasKnownCapabilities();
+        if (type == BAND_OIRT) {
+            return hasDriver && driver.supportsOirtBand() ? LIMIT_OIRT : LIMIT_EU;
+        }
         if (hasDriver && !driver.supportsJapanWide() && (type == BAND_JAPAN_STANDARD || type == BAND_JAPAN_WIDE)) {
             return japanStandardLimitFor(driver);
         }
@@ -54,6 +59,19 @@ public class BandUtils {
                 return LIMIT_EU;
             }
         }
+    }
+
+    public static int getSupportedBand(final int type, final TunerDriver driver) {
+        if (type == BAND_OIRT && (driver == null || !driver.supportsOirtBand())) {
+            return BAND_EUROPE;
+        }
+        if (type == BAND_JAPAN_WIDE && driver != null && driver.hasKnownCapabilities() && !driver.supportsJapanWide()) {
+            return BAND_JAPAN_STANDARD;
+        }
+        if (driver != null && driver.hasKnownCapabilities() && !driver.supportsBand(type)) {
+            return BAND_EUROPE;
+        }
+        return type;
     }
 
     private static BandLimit japanStandardLimitFor(final TunerDriver driver) {

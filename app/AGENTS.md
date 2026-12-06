@@ -63,9 +63,9 @@ Key flows:
   `stopForeground(true)` and `stopSelf()`, while keeping `Storage` and
   `FavoriteController` listeners registered until `onDestroy()`.
 - `getTunerDriver()`: `TunerDriverDetector` mirrors native detection — checks
-  `/sys/class/video4linux/radio0/name` (`iris`/`tavarua` → `V4L2_QCOM`,
-  `s610` → `V4L2_EXYNOS`, or fallback to `/dev/radio0` when sysfs is
-  absent/SELinux-unreadable) alongside vendor paths for `fm_helium.so`
+  `/sys/class/video4linux/radio0/name` (`rtc6226` → `V4L2_RTC6226`,
+  `iris`/`tavarua` → `V4L2_QCOM`, `s610` → `V4L2_EXYNOS`, or fallback to
+  `/dev/radio0` when sysfs is absent/SELinux-unreadable) alongside vendor paths for `fm_helium.so`
   (`HAL_HELIUM`); supported drivers map to `new NativeTunerController(context, kind)`.
 - Audio selection: resolved once per session on `LAUNCHED` via
   `AudioSelection.resolve(resolvedDriver, SDK_INT)` and coordinated by
@@ -218,7 +218,7 @@ For Qualcomm V4L2, `jump` also updates the displayed frequency through the
 - `SettingsActivity` binds `RadioClient` in `onStart()`/`onStop()` to receive
   `EventListener.onInvalidAntennaError()`.
 - Settings (`PreferencesFragment` + `res/xml/preferences.xml` + `res/values/arrays.xml`):
-  `tuner_region` (1=EU, 2=JP, 3=JP wide, 4=US), `tuner_spacing` (1=50, 2=100,
+  `tuner_region` (1=EU, 2=JP, 3=JP wide, 4=US, 5=OIRT), `tuner_spacing` (1=50, 2=100,
   3=200 kHz), `tuner_stereo`, `tuner_soft_mute`, `tuner_notch_filter`,
   `tuner_antenna`, `tuner_power_mode`, `rds_auto_af`,
   `recording_directory`/`recording_filename` (templates `$f $y $m $d $h $i $s
@@ -227,7 +227,7 @@ For Qualcomm V4L2, `jump` also updates the displayed frequency through the
   `notification_show_ps`, `notification_seek_by_favorites`. Feature availability is driven by
   `TunerDriver` capability flags (`hasKnownCapabilities`, `supportsSoftMute`,
   `supportsNotchFilter`, `supportsAntenna`, `supportsAutoAf`,
-  `supportsJapanWide`, `supportsStereoDetection`, `getJapanStandardUpperKhz`);
+  `supportsJapanWide`, `supportsStereoDetection`, `supportsOirtBand`, `getSupportedBands`, `getJapanStandardUpperKhz`). OIRT (64–76 MHz) is exposed only by `V4L2_RTC6226`; its supported region IDs are EU, Japan Wide, and OIRT. `BandUtils` resolves unsupported or stale region IDs before tuning;
   unresolved `NONE` does not disable UI controls.
 - Preference store: standard AndroidX `DefaultSharedPreferences` wrapped by
   typed getters/setters on `Storage.get(context)`; changes reach `FMService`

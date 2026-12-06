@@ -8,16 +8,18 @@ TEST(V4l2BackendBaseTest, ConvertsKhzToV4l2FrequencyUnits) {
     EXPECT_EQ(V4l2BackendBase::khz_to_freq(87500), 1400000u);
     EXPECT_EQ(V4l2BackendBase::khz_to_freq(108000), 1728000u);
     EXPECT_EQ(V4l2BackendBase::khz_to_freq(76000), 1216000u);
+    EXPECT_EQ(V4l2BackendBase::khz_to_freq(64000), 1024000u);
 }
 
 TEST(V4l2BackendBaseTest, ConvertsV4l2FrequencyUnitsToKhz) {
     EXPECT_EQ(V4l2BackendBase::freq_to_khz(1400000), 87500u);
     EXPECT_EQ(V4l2BackendBase::freq_to_khz(1728000), 108000u);
     EXPECT_EQ(V4l2BackendBase::freq_to_khz(1216000), 76000u);
+    EXPECT_EQ(V4l2BackendBase::freq_to_khz(1024000), 64000u);
 }
 
 TEST(V4l2BackendBaseTest, PerformsFrequencyConversionRoundtrip) {
-    constexpr uint32_t sample_frequencies[] = {76000, 87500, 95000, 100000, 108000};
+    constexpr uint32_t sample_frequencies[] = {64000, 76000, 87500, 95000, 100000, 108000};
     for (uint32_t khz : sample_frequencies) {
         const uint32_t v4l2_units = V4l2BackendBase::khz_to_freq(khz);
         EXPECT_EQ(V4l2BackendBase::freq_to_khz(v4l2_units), khz);

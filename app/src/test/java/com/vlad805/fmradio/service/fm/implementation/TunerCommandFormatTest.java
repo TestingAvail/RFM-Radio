@@ -23,6 +23,7 @@ public class TunerCommandFormatTest {
         assertEquals("jp", TunerCommandFormat.regionName(2));
         assertEquals("jp_wide", TunerCommandFormat.regionName(3));
         assertEquals("us", TunerCommandFormat.regionName(4));
+        assertEquals("oirt", TunerCommandFormat.regionName(5));
         assertEquals("eu", TunerCommandFormat.regionName(0));
         assertEquals("eu", TunerCommandFormat.regionName(99));
     }

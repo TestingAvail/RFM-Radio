@@ -48,11 +48,22 @@ TEST(RegionProfileTest, DefinesJapanWideProfile) {
     EXPECT_EQ(profile.helium_region, 3);
 }
 
+TEST(RegionProfileTest, DefinesOirtProfile) {
+    const RegionProfile &profile = get_region_profile(StartupRegion::kOirt);
+
+    EXPECT_EQ(profile.lower_frequency_khz, 64000u);
+    EXPECT_EQ(profile.upper_frequency_khz, 76000u);
+    EXPECT_EQ(profile.emphasis, kFmEmphasis50Microseconds);
+    EXPECT_EQ(profile.rds_standard, kFmRdsStandardRds);
+    EXPECT_EQ(profile.legacy_band, 5);
+}
+
 TEST(RegionProfileTest, ReturnsProtocolNames) {
     EXPECT_STREQ(get_region_name(StartupRegion::kEurope), "eu");
     EXPECT_STREQ(get_region_name(StartupRegion::kUnitedStates), "us");
     EXPECT_STREQ(get_region_name(StartupRegion::kJapan), "jp");
     EXPECT_STREQ(get_region_name(StartupRegion::kJapanWide), "jp_wide");
+    EXPECT_STREQ(get_region_name(StartupRegion::kOirt), "oirt");
 }
 
 TEST(RegionProfileTest, ClampsFrequencyToRegionBand) {

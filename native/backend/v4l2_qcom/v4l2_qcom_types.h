@@ -62,7 +62,8 @@ typedef enum {
 	FM_RX_US_EUROPE = 0x1,
 	FM_RX_JAPAN_STANDARD = 0x2,
 	FM_RX_JAPAN_WIDE = 0x3,
-	FM_RX_USER_DEFINED = 0x4
+	FM_RX_USER_DEFINED = 0x4,
+    FM_RX_OIRT = 0x5
 } radio_band_t;
 
 typedef enum {
