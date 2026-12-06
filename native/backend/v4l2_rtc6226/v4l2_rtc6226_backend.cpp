@@ -150,6 +150,9 @@ bool V4l2Rtc6226Backend::set_power_mode(bool low_power) {
 }
 
 bool V4l2Rtc6226Backend::set_stereo(bool enabled) {
+    if (oirt_search_running_) {
+        return set_status(false, "ERR_BUSY");
+    }
     if (fm_storage_.band_type == FM_RX_OIRT) {
         log("audio", "OIRT polar stereo decoding is unavailable through the RTC6226 V4L2 API; forcing mono");
         return V4l2QcomBackend::set_stereo(false);
