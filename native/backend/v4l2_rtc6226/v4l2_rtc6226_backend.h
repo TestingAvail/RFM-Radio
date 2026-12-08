@@ -45,6 +45,7 @@ protected:
     bool is_backend_specific_search_busy() const override {
         return oirt_search_running_.load();
     }
+    bool should_suppress_tune_event() override;
 
     // Reads one RTC6226 FIFO using the driver's count-as-selector read() ABI;
     // virtual so host tests can model the RTC6226 read() transport.
@@ -63,6 +64,7 @@ private:
     bool start_oirt_search(bool scan, int direction);
     void stop_oirt_search();
     void run_oirt_search(bool scan, int direction);
+    void publish_oirt_search_completion_frequency(uint32_t frequency_khz, bool reset_station_metadata);
     bool read_tuned_frequency(uint32_t *frequency_khz);
     bool read_tuner_signal(uint32_t *signal);
     bool tune_oirt_channel(uint32_t frequency_khz, bool cancellable = true);
@@ -71,6 +73,8 @@ private:
     std::thread oirt_worker_;
     std::atomic<bool> oirt_search_running_{false};
     std::atomic<bool> oirt_search_cancelled_{false};
+    std::atomic<bool> oirt_search_completion_event_pending_{false};
+    std::atomic<uint32_t> oirt_search_completion_event_frequency_khz_{0};
     std::atomic<bool> oirt_search_is_scan_{false};
     int non_oirt_spacing_khz_ = 100;
     bool requested_stereo_enabled_ = true;
