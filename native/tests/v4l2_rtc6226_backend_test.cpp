@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 #include <linux/videodev2.h>
 #include <thread>
 
