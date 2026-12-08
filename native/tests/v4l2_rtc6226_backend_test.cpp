@@ -24,6 +24,15 @@ public:
         return search();
     }
 
+    bool start_oirt_seek(int direction = 1) {
+        return seek(direction);
+    }
+
+    void set_detected_station(uint32_t frequency_khz, uint32_t signal) {
+        detected_station_frequency_ = frequency_khz;
+        detected_station_signal_ = signal;
+    }
+
     bool wait_for_oirt_search() {
         for (int attempt = 0; attempt < 2000 && is_backend_specific_search_busy(); ++attempt) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -85,7 +94,9 @@ protected:
 
         if (request == VIDIOC_G_TUNER) {
             auto *tuner = static_cast<v4l2_tuner *>(arg);
-            tuner->signal = 0;
+            tuner->signal = tuned_frequency_.frequency == detected_station_frequency_ * 16u
+                    ? detected_station_signal_
+                    : 0;
             return 0;
         }
 
@@ -126,6 +137,8 @@ private:
     int last_control_value_ = -1;
     v4l2_tuner tuner_{};
     v4l2_frequency tuned_frequency_{};
+    uint32_t detected_station_frequency_ = 0;
+    uint32_t detected_station_signal_ = 0;
 };
 
 TEST(V4l2Rtc6226BackendTest, SelectsOirtHardwareBandAndV4l2Range) {
@@ -171,6 +184,27 @@ TEST(V4l2Rtc6226BackendTest, OirtScanRestoresAndPublishesTheSelectedFrequency) {
     // patch has already been published. A later user tune event is not blocked.
     EXPECT_TRUE(backend.consume_completion_tune_event());
     EXPECT_FALSE(backend.consume_completion_tune_event());
+}
+
+TEST(V4l2Rtc6226BackendTest, OirtSeekSelectsAndPublishesTheFirstStationAboveThreshold) {
+    Rtc6226BackendHarness backend;
+    ASSERT_TRUE(backend.configure_oirt_band());
+    backend.set_detected_station(65930, 20);
+
+    ASSERT_TRUE(backend.start_oirt_seek());
+    ASSERT_TRUE(backend.wait_for_oirt_search());
+    EXPECT_EQ(backend.last_tuned_frequency(), 65930u * 16u);
+    EXPECT_TRUE(backend.consume_completion_tune_event());
+}
+
+TEST(V4l2Rtc6226BackendTest, OirtSeekRestoresTheOriginalFrequencyWhenNoStationIsFound) {
+    Rtc6226BackendHarness backend;
+    ASSERT_TRUE(backend.configure_oirt_band());
+
+    ASSERT_TRUE(backend.start_oirt_seek());
+    ASSERT_TRUE(backend.wait_for_oirt_search());
+    EXPECT_EQ(backend.last_tuned_frequency(), 65900u * 16u);
+    EXPECT_TRUE(backend.consume_completion_tune_event());
 }
 
 }  // namespace
