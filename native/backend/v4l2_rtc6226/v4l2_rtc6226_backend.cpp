@@ -287,6 +287,60 @@ bool V4l2Rtc6226Backend::tune_oirt_channel(uint32_t frequency_khz, bool cancella
     return false;
 }
 
+bool V4l2Rtc6226Backend::should_suppress_tune_event() {
+    if (oirt_search_running_.load()) {
+        return true;
+    }
+
+    if (!oirt_search_completion_event_pending_.load()) {
+        return false;
+    }
+
+    uint32_t actual_frequency = 0;
+    if (!read_tuned_frequency(&actual_frequency)) {
+        // Do not permanently swallow later user-initiated tunes if the driver
+        // temporarily cannot report the current frequency.
+        oirt_search_completion_event_pending_.store(false);
+        log("event", "could not verify final OIRT search tune; allowing the event through");
+        return false;
+    }
+
+    const uint32_t expected_frequency =
+            oirt_search_completion_event_frequency_khz_.load();
+    oirt_search_completion_event_pending_.store(false);
+
+    if (actual_frequency != expected_frequency) {
+        // A new user tune superseded the search result before its queued event
+        // was consumed, so this event must be handled normally.
+        log("event", "OIRT search completion event superseded: expected=%u actual=%u",
+                expected_frequency, actual_frequency);
+        return false;
+    }
+
+    // Consume one queued completion event. Any further queued tune events see
+    // the same final hardware frequency and are therefore harmless.
+    log("event", "consumed queued OIRT search completion tune=%u", actual_frequency);
+    return true;
+}
+
+void V4l2Rtc6226Backend::publish_oirt_search_completion_frequency(
+        uint32_t frequency_khz,
+        bool reset_station_metadata
+) {
+    if (frequency_khz == 0) {
+        return;
+    }
+
+    oirt_search_completion_event_frequency_khz_.store(frequency_khz);
+    oirt_search_completion_event_pending_.store(true);
+
+    radio_state_patch_t patch = reset_station_metadata
+            ? make_station_metadata_reset_patch()
+            : radio_state_patch_empty();
+    patch.frequency_khz = static_cast<int>(frequency_khz);
+    send_radio_state_patch(&patch);
+}
+
 bool V4l2Rtc6226Backend::start_oirt_search(bool scan, int direction) {
     if (fd_radio_ < 0 || !power_on_completed_) {
         return false;
@@ -347,10 +401,12 @@ void V4l2Rtc6226Backend::run_oirt_search(bool scan, int direction) {
         bool in_station = false;
         uint32_t peak_frequency = 0;
         uint32_t peak_signal = 0;
+
         for (int index = 0; index < kOirtChannelCount; ++index) {
             if (oirt_search_cancelled_) {
                 break;
             }
+
             const uint32_t frequency = oirt_channel_frequency_khz(index);
             if (!tune_oirt_channel(frequency)) {
                 if (!oirt_search_cancelled_) {
@@ -358,11 +414,13 @@ void V4l2Rtc6226Backend::run_oirt_search(bool scan, int direction) {
                 }
                 break;
             }
+
             uint32_t signal = 0;
             if (!read_tuner_signal(&signal)) {
                 log("search", "OIRT scan RSSI read failed at %u kHz", frequency);
                 break;
             }
+
             if (signal >= static_cast<uint32_t>(threshold)) {
                 if (!in_station) {
                     in_station = true;
@@ -379,33 +437,52 @@ void V4l2Rtc6226Backend::run_oirt_search(bool scan, int direction) {
                 }
                 in_station = false;
             }
+
             if ((index % 10) == 0) {
                 send_search_progress(static_cast<int>(stations.size()));
             }
         }
+
         if (in_station && stations.size() < kOirtMaxSearchResults) {
             stations.push_back(static_cast<int>(peak_frequency));
         }
-        if (have_original_frequency) {
-            tune_oirt_channel(snap_oirt_frequency_khz(original_frequency), false);
+
+        if (have_original_frequency &&
+                !tune_oirt_channel(snap_oirt_frequency_khz(original_frequency), false)) {
+            log("search", "failed to restore OIRT frequency %u kHz after scan",
+                    original_frequency);
         }
-        send_search_done(stations.empty() ? nullptr : stations.data(), static_cast<int>(stations.size()));
-        log("search", "OIRT software scan complete stations=%zu cancelled=%d",
-                stations.size(), oirt_search_cancelled_ ? 1 : 0);
+
+        uint32_t final_frequency = 0;
+        if (!read_tuned_frequency(&final_frequency) && have_original_frequency) {
+            final_frequency = snap_oirt_frequency_khz(original_frequency);
+        }
+        // A scan is non-destructive: restore and explicitly publish the station
+        // that was selected before the scan, including after cancellation.
+        publish_oirt_search_completion_frequency(final_frequency, false);
+        send_search_done(
+                stations.empty() ? nullptr : stations.data(),
+                static_cast<int>(stations.size())
+        );
+        log("search", "OIRT software scan complete stations=%zu cancelled=%d final_frequency=%u",
+                stations.size(), oirt_search_cancelled_ ? 1 : 0, final_frequency);
     } else {
         const int start_index = have_original_frequency
                 ? nearest_oirt_channel_index(original_frequency)
                 : 0;
         const int step_direction = direction >= 0 ? 1 : -1;
         uint32_t found_frequency = 0;
+
         for (int step = 1; step <= kOirtChannelCount; ++step) {
             if (oirt_search_cancelled_) {
                 break;
             }
+
             int index = (start_index + step_direction * step) % kOirtChannelCount;
             if (index < 0) {
                 index += kOirtChannelCount;
             }
+
             const uint32_t frequency = oirt_channel_frequency_khz(index);
             if (!tune_oirt_channel(frequency)) {
                 if (!oirt_search_cancelled_) {
@@ -413,31 +490,44 @@ void V4l2Rtc6226Backend::run_oirt_search(bool scan, int direction) {
                 }
                 break;
             }
+
             uint32_t signal = 0;
             if (!read_tuner_signal(&signal)) {
                 log("search", "OIRT seek RSSI read failed at %u kHz", frequency);
                 break;
             }
+
             if (signal >= static_cast<uint32_t>(threshold)) {
                 found_frequency = frequency;
                 break;
             }
         }
 
-        if (found_frequency != 0 && !oirt_search_cancelled_) {
-            tune_oirt_channel(found_frequency, false);
-            radio_state_patch_t patch = make_station_metadata_reset_patch();
-            patch.frequency_khz = static_cast<int>(found_frequency);
-            send_radio_state_patch(&patch);
-        } else if (have_original_frequency) {
-            tune_oirt_channel(snap_oirt_frequency_khz(original_frequency), false);
+        const bool found = found_frequency != 0 && !oirt_search_cancelled_;
+        if (!found && have_original_frequency) {
+            if (!tune_oirt_channel(snap_oirt_frequency_khz(original_frequency), false)) {
+                log("search", "failed to restore OIRT frequency %u kHz after seek",
+                        original_frequency);
+            }
         }
+
+        uint32_t final_frequency = 0;
+        if (!read_tuned_frequency(&final_frequency)) {
+            final_frequency = found
+                    ? found_frequency
+                    : (have_original_frequency ? snap_oirt_frequency_khz(original_frequency) : 0);
+        }
+        const bool found_and_selected = found && final_frequency == found_frequency;
+        publish_oirt_search_completion_frequency(final_frequency, found_and_selected);
+
         send_native_event("seek_done");
-        log("search", "OIRT software seek %s frequency=%u cancelled=%d",
-                found_frequency != 0 ? "found" : "not_found",
+        log("search", "OIRT software seek %s frequency=%u final_frequency=%u cancelled=%d",
+                found_and_selected ? "found" : "not_found",
                 found_frequency,
+                final_frequency,
                 oirt_search_cancelled_ ? 1 : 0);
     }
+
     oirt_search_running_ = false;
 }
 
