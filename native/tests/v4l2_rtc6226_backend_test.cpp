@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <linux/videodev2.h>
+#include <thread>
 
 #include "backend/v4l2_rtc6226/v4l2_rtc6226_backend.h"
 
@@ -9,7 +10,27 @@ namespace {
 class Rtc6226BackendHarness final : public V4l2Rtc6226Backend {
 public:
     bool configure_oirt_band() {
-        return open_device("/dev/radio0") && receiver_set_band(FM_RX_OIRT);
+        if (!open_device("/dev/radio0") || !receiver_set_band(FM_RX_OIRT)) {
+            return false;
+        }
+        power_on_completed_ = true;
+        tuned_frequency_.frequency = 65900u * 16u;
+        return true;
+    }
+
+    bool start_oirt_scan() {
+        return search();
+    }
+
+    bool wait_for_oirt_search() {
+        for (int attempt = 0; attempt < 2000 && is_backend_specific_search_busy(); ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return !is_backend_specific_search_busy();
+    }
+
+    bool consume_completion_tune_event() {
+        return should_suppress_tune_event();
     }
 
     uint32_t band_control_id() const {
@@ -41,6 +62,9 @@ public:
     }
 
 protected:
+    void sleep_us(unsigned int /*usec*/) override {
+    }
+
     int open_device_fd(const char * /*path*/) override {
         return 7;
     }
@@ -50,6 +74,23 @@ protected:
 
     int v4l2_ioctl(int fd, unsigned long request, void *arg) override {
         EXPECT_EQ(fd, 7);
+
+        if (request == VIDIOC_G_CTRL) {
+            auto *control = static_cast<v4l2_control *>(arg);
+            control->value = 10;
+            return 0;
+        }
+
+        if (request == VIDIOC_G_TUNER) {
+            auto *tuner = static_cast<v4l2_tuner *>(arg);
+            tuner->signal = 0;
+            return 0;
+        }
+
+        if (request == VIDIOC_G_FREQUENCY) {
+            *static_cast<v4l2_frequency *>(arg) = tuned_frequency_;
+            return 0;
+        }
 
         if (request == VIDIOC_S_CTRL) {
             const auto *control = static_cast<const v4l2_control *>(arg);
@@ -114,6 +155,20 @@ TEST(V4l2Rtc6226BackendTest, LogicalOirtSpacingUsesSupportedHardwareSpacing) {
     ASSERT_TRUE(backend.set_spacing(30));
     EXPECT_EQ(backend.last_control_id(), 0x0800000Eu);
     EXPECT_EQ(backend.last_control_value(), 2); // RTC6226 hardware 50 kHz CHSPACE
+}
+
+TEST(V4l2Rtc6226BackendTest, OirtScanRestoresAndPublishesTheSelectedFrequency) {
+    Rtc6226BackendHarness backend;
+    ASSERT_TRUE(backend.configure_oirt_band());
+
+    ASSERT_TRUE(backend.start_oirt_scan());
+    ASSERT_TRUE(backend.wait_for_oirt_search());
+    EXPECT_EQ(backend.last_tuned_frequency(), 65900u * 16u);
+
+    // One queued completion tune event is swallowed after the final frequency
+    // patch has already been published. A later user tune event is not blocked.
+    EXPECT_TRUE(backend.consume_completion_tune_event());
+    EXPECT_FALSE(backend.consume_completion_tune_event());
 }
 
 }  // namespace
