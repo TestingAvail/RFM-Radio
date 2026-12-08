@@ -79,6 +79,8 @@ protected:
 
     bool can_request_signal_metric();
     virtual bool is_backend_specific_search_busy() const { return false; }
+    // Also suppress the final queued tune event emitted by backend-managed software searches.
+    virtual bool should_suppress_tune_event() { return is_backend_specific_search_busy(); }
     bool command_publish_rmssi();
     bool setup_rds_for_region(rds_system_t system);
     static void fill_band_limits(radio_band_t band, band_limit_freq *limits);
