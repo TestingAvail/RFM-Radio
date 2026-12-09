@@ -63,6 +63,92 @@ public class TunerDriverDetectorTest {
     }
 
     @Test
+    public void detectsRtc6226FromBoundDriverLinkWhenNameIsHidden() {
+        assertEquals(
+                TunerDriver.V4L2_RTC6226,
+                TunerDriverDetector.classifyKnownSysfsDriver(
+                        null,
+                        "/sys/bus/i2c/drivers/rtc6226",
+                        true
+                )
+        );
+        assertEquals(
+                TunerDriver.V4L2_RTC6226,
+                TunerDriverDetector.classifyKnownSysfsDriver(
+                        "unavailable",
+                        "/sys/bus/i2c/drivers/RTC6226",
+                        true
+                )
+        );
+        assertEquals(
+                null,
+                TunerDriverDetector.classifyKnownSysfsDriver(
+                        null,
+                        "/sys/bus/i2c/drivers/rtc6226",
+                        false
+                )
+        );
+    }
+
+    @Test
+    public void rtc6226BoundDriverLinkMatchesNativeDetectionPrecedence() {
+        // Native detect_backend_kind() uses the RTC6226 driver link ahead of
+        // radio0/name because Sony production builds may hide the name node.
+        assertEquals(
+                TunerDriver.V4L2_RTC6226,
+                TunerDriverDetector.classifyKnownSysfsDriver(
+                        "radio-iris",
+                        "/sys/bus/i2c/drivers/rtc6226",
+                        true
+                )
+        );
+        assertEquals(
+                TunerDriver.V4L2_QCOM,
+                TunerDriverDetector.classifyKnownSysfsDriver(
+                        "radio-iris",
+                        "/sys/bus/i2c/drivers/iris",
+                        true
+                )
+        );
+    }
+
+    @Test
+    public void currentSysfsBackendOverridesStalePersistedBackend() {
+        assertEquals(
+                TunerDriver.V4L2_RTC6226,
+                TunerDriverDetector.resolveContextBackend(
+                        TunerDriver.V4L2_RTC6226,
+                        TunerDriver.V4L2_QCOM,
+                        TunerDriver.V4L2_QCOM
+                )
+        );
+        assertEquals(
+                TunerDriver.V4L2_QCOM,
+                TunerDriverDetector.resolveContextBackend(
+                        TunerDriver.V4L2_QCOM,
+                        TunerDriver.V4L2_RTC6226,
+                        TunerDriver.V4L2_RTC6226
+                )
+        );
+        assertEquals(
+                TunerDriver.V4L2_RTC6226,
+                TunerDriverDetector.resolveContextBackend(
+                        null,
+                        TunerDriver.V4L2_RTC6226,
+                        TunerDriver.V4L2_QCOM
+                )
+        );
+        assertEquals(
+                TunerDriver.V4L2_QCOM,
+                TunerDriverDetector.resolveContextBackend(
+                        TunerDriver.NONE,
+                        TunerDriver.NONE,
+                        TunerDriver.V4L2_QCOM
+                )
+        );
+    }
+
+    @Test
     public void allowsSamsungS610DriverName() {
         assertTrue(TunerDriverDetector.isSamsungS610DriverName("s610-radio"));
         assertTrue(TunerDriverDetector.isSamsungS610DriverName("S610-RADIO\n"));
