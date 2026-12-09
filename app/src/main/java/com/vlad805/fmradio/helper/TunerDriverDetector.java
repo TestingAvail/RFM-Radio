@@ -67,6 +67,38 @@ public final class TunerDriverDetector {
     }
 
     /**
+     * A legacy QCOM cache plus an FM device node but no readable sysfs identity
+     * is ambiguous. Re-run the existing privileged native probe in that narrow
+     * case so an upgraded install can refresh an old generic-QCOM result.
+     */
+    public static boolean requiresNativeBackendProbe(final Context context) {
+        if (context == null) {
+            return false;
+        }
+        final String stored = Storage.get(context).getDetectedBackend();
+        return shouldProbeNativeBackend(
+                hasDevRadio0(),
+                readV4l2DriverName(),
+                readV4l2DriverLink(),
+                fromNativeBackend(stored)
+        );
+    }
+
+    static boolean shouldProbeNativeBackend(
+            final boolean hasDevRadio0,
+            final String v4l2DriverName,
+            final String v4l2DriverLink,
+            final TunerDriver persistedDriver
+    ) {
+        return (
+                hasDevRadio0 &&
+                (v4l2DriverName == null || v4l2DriverName.trim().isEmpty()) &&
+                (v4l2DriverLink == null || v4l2DriverLink.trim().isEmpty()) &&
+                persistedDriver == TunerDriver.V4L2_QCOM
+        );
+    }
+
+    /**
      * Allowlist check mirroring native detect_backend_kind(): Qualcomm
      * V4L2 driver families ("iris", "tavarua") are treated as compatible.
      */
