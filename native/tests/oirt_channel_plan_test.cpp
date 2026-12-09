@@ -21,6 +21,14 @@ TEST(OirtChannelPlanTest, EveryValidChannelIsExactlyThirtyKhzApart) {
     EXPECT_EQ(oirt_channel_frequency_khz(271), 0u);
 }
 
+TEST(OirtChannelPlanTest, EveryChannelIsRepresentableByRtc6226TenKhzTuningStep) {
+    constexpr uint32_t kRtc6226TuneStepKhz = 10;
+    for (int index = 0; index < kOirtChannelCount; ++index) {
+        const uint32_t frequency = oirt_channel_frequency_khz(index);
+        EXPECT_EQ(frequency % kRtc6226TuneStepKhz, 0u);
+    }
+}
+
 TEST(OirtChannelPlanTest, RejectsGuardAndOffGridFrequencies) {
     EXPECT_EQ(oirt_channel_index(65800), -1);
     EXPECT_EQ(oirt_channel_index(65910), -1);
