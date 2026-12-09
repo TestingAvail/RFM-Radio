@@ -67,9 +67,10 @@ public final class TunerDriverDetector {
     }
 
     /**
-     * A legacy QCOM cache plus an FM device node but no readable sysfs identity
-     * is ambiguous. Re-run the existing privileged native probe in that narrow
-     * case so an upgraded install can refresh an old generic-QCOM result.
+     * An FM device node without readable sysfs identity is ambiguous when the
+     * saved backend is missing or is only the legacy generic-QCOM fallback.
+     * Re-run the existing privileged native probe so upgraded installs can
+     * resolve the actual bound driver even when onboarding was already skipped.
      */
     public static boolean requiresNativeBackendProbe(final Context context) {
         if (context == null) {
@@ -94,7 +95,11 @@ public final class TunerDriverDetector {
                 hasDevRadio0 &&
                 (v4l2DriverName == null || v4l2DriverName.trim().isEmpty()) &&
                 (v4l2DriverLink == null || v4l2DriverLink.trim().isEmpty()) &&
-                persistedDriver == TunerDriver.V4L2_QCOM
+                (
+                        persistedDriver == null ||
+                        persistedDriver == TunerDriver.NONE ||
+                        persistedDriver == TunerDriver.V4L2_QCOM
+                )
         );
     }
 
