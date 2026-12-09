@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -59,6 +60,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 	private static final int REQUEST_RECORD_AUDIO_FOR_PRE_ROLL = 1001;
 	private static final String KEY_ABOUT = "pref_about";
 	private static final String KEY_INFO_VERSION = "pref_info_version";
+	private static final String TAG = "RFM-Prefs";
 	private static final AtomicBoolean NATIVE_BACKEND_PROBE_STARTED = new AtomicBoolean(false);
 
 	private ProgressDialog mProgress;
@@ -210,6 +212,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 					NativeTunerController.probeDevice(appContext);
 			new Handler(Looper.getMainLooper()).post(() -> {
 				if (!isAdded()) {
+					NATIVE_BACKEND_PROBE_STARTED.set(false);
 					return;
 				}
 
@@ -224,6 +227,12 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 					// capabilities and preference entries without recreating the screen.
 					configureBackendCapabilities(result.getDriver());
 					configureInteractivePreferences(result.getDriver());
+				} else {
+					// Let the next visit retry, and leave a useful breadcrumb for
+					// device-specific diagnostics if the root probe itself fails.
+					NATIVE_BACKEND_PROBE_STARTED.set(false);
+					Log.w(TAG, "Native backend reprobe failed: " + result.getStatus()
+							+ (result.getErrorMessage() != null ? " (" + result.getErrorMessage() + ")" : ""));
 				}
 			});
 		}, "RFM-BackendProbe").start();
