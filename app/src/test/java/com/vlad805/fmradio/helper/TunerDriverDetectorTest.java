@@ -113,7 +113,7 @@ public class TunerDriverDetectorTest {
     }
 
     @Test
-    public void currentSysfsBackendOverridesStalePersistedBackend() {
+    public void explicitRtcSysfsIdentityOverridesStaleCacheButNativeProbeRemainsAuthoritative() {
         assertEquals(
                 TunerDriver.V4L2_RTC6226,
                 TunerDriverDetector.resolveContextBackend(
@@ -123,11 +123,11 @@ public class TunerDriverDetectorTest {
                 )
         );
         assertEquals(
-                TunerDriver.V4L2_QCOM,
+                TunerDriver.V4L2_RTC6226,
                 TunerDriverDetector.resolveContextBackend(
                         TunerDriver.V4L2_QCOM,
                         TunerDriver.V4L2_RTC6226,
-                        TunerDriver.V4L2_RTC6226
+                        TunerDriver.V4L2_QCOM
                 )
         );
         assertEquals(
