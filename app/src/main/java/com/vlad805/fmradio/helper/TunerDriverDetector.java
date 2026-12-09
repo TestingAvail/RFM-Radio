@@ -1,6 +1,8 @@
 package com.vlad805.fmradio.helper;
 
 import android.content.Context;
+import android.system.ErrnoException;
+import android.system.Os;
 
 import com.vlad805.fmradio.Storage;
 import com.vlad805.fmradio.enums.TunerDriver;
@@ -13,10 +15,16 @@ import java.util.Locale;
 
 public final class TunerDriverDetector {
     private static final String SYSFS_RADIO0_NAME_PATH = "/sys/class/video4linux/radio0/name";
+    private static final String SYSFS_RADIO0_DRIVER_LINK_PATH =
+            "/sys/class/video4linux/radio0/device/driver";
 
     private TunerDriverDetector() {}
 
     public static TunerDriver getTunerDriver() {
+        final TunerDriver sysfsDriver = getKnownSysfsDriver();
+        if (sysfsDriver != null) {
+            return sysfsDriver;
+        }
         return classifyTunerDriver(readV4l2DriverName(), hasDevRadio0(), hasFmHeliumLibrary());
     }
 
@@ -25,25 +33,29 @@ public final class TunerDriverDetector {
     }
 
     /**
-     * Resolves the active TunerDriver, preferring the persisted backend token
-     * reported by NativeTunerController when sysfs cannot be read directly
-     * from the unprivileged app process (for example under SELinux or before
-     * fmbin launches).
+     * Resolves the active TunerDriver. A currently visible, recognized sysfs
+     * backend takes precedence over the persisted native probe result: the latter
+     * can be stale after an app/native-binary update. The native-reported value
+     * remains the fallback when SELinux hides both sysfs identifiers.
      */
     public static TunerDriver getTunerDriver(final Context context) {
-        if (context != null) {
-            final String stored = Storage.get(context).getDetectedBackend();
-            if (!stored.isEmpty()) {
-                try {
-                    final TunerDriver persisted = TunerDriver.valueOf(stored);
-                    if (persisted != TunerDriver.NONE) {
-                        return persisted;
-                    }
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
+        final TunerDriver sysfsDriver = getKnownSysfsDriver();
+        final Storage storage = context != null ? Storage.get(context) : null;
+        final String stored = storage != null ? storage.getDetectedBackend() : "";
+        final TunerDriver persisted = fromNativeBackend(stored);
+        final TunerDriver fallback = classifyTunerDriver(
+                readV4l2DriverName(),
+                hasDevRadio0(),
+                hasFmHeliumLibrary()
+        );
+
+        final TunerDriver resolved = resolveContextBackend(sysfsDriver, persisted, fallback);
+        if (storage != null && sysfsDriver != null && !sysfsDriver.name().equals(stored)) {
+            // Heal a stale backend token so later starts remain correct even if
+            // this process loses access to the sysfs nodes.
+            storage.setDetectedBackend(sysfsDriver.name());
         }
-        return getTunerDriver();
+        return resolved;
     }
 
     public static boolean hasDevRadio0() {
@@ -68,7 +80,7 @@ public final class TunerDriverDetector {
         );
     }
 
-    /** Matches Richwave RTC6226 FM driver name ("rtc6226"), mirroring native. */
+    /** Matches Richwave RTC6226 FM driver names and bound-driver symlinks. */
     public static boolean isRtc6226DriverName(final String name) {
         if (name == null) {
             return false;
@@ -76,7 +88,7 @@ public final class TunerDriverDetector {
         return name.trim().toLowerCase(Locale.US).contains("rtc6226");
     }
 
-    /** Matches Samsung Exynos S610 FM driver name ("s610-radio"), mirroring native. */
+    /** Matches Samsung Exynos S610 FM driver name ("s610-radio"). */
     public static boolean isSamsungS610DriverName(final String name) {
         if (name == null) {
             return false;
@@ -107,32 +119,50 @@ public final class TunerDriverDetector {
     }
 
     /**
-     * Resolves the active backend from the provisional unprivileged guess and the
-     * native ready handshake token. A recognized token overrides the guess, an
-     * explicit "none" resolves to NONE, and an absent or unknown token preserves
-     * the provisional guess.
+     * Resolves the active backend from the live sysfs result, persisted native
+     * result, and legacy fallback in that order. NONE is not treated as a
+     * positive identification and therefore cannot hide a valid fallback.
      */
-    public static TunerDriver resolveNativeBackend(
-            final TunerDriver detectedDriver,
-            final String reportedBackend
+    static TunerDriver resolveContextBackend(
+            final TunerDriver sysfsDriver,
+            final TunerDriver persistedDriver,
+            final TunerDriver fallbackDriver
     ) {
-        final TunerDriver fallback = detectedDriver != null ? detectedDriver : TunerDriver.NONE;
-        if (reportedBackend == null) {
-            return fallback;
+        if (sysfsDriver != null && sysfsDriver != TunerDriver.NONE) {
+            return sysfsDriver;
         }
-        final String normalized = reportedBackend.trim().toLowerCase(Locale.US);
-
-        if (normalized.isEmpty()) {
-            return fallback;
+        if (persistedDriver != null && persistedDriver != TunerDriver.NONE) {
+            return persistedDriver;
         }
+        return fallbackDriver != null ? fallbackDriver : TunerDriver.NONE;
+    }
 
-        if ("none".equals(normalized)) {
-            return TunerDriver.NONE;
+    /**
+     * Classifies the known V4L2 devices using the same precedence as native:
+     * prefer the RTC6226 bound-driver link, then classify radio0/name. Returns
+     * null when the available sysfs data is not a recognized device identity.
+     */
+    static TunerDriver classifyKnownSysfsDriver(
+            final String v4l2DriverName,
+            final String v4l2DriverLink,
+            final boolean hasDevRadio0
+    ) {
+        if (!hasDevRadio0) {
+            return null;
         }
-
-        final TunerDriver parsed = fromNativeBackend(normalized);
-
-        return parsed != null ? parsed : fallback;
+        if (isRtc6226DriverName(v4l2DriverLink)) {
+            return TunerDriver.V4L2_RTC6226;
+        }
+        if (isRtc6226DriverName(v4l2DriverName)) {
+            return TunerDriver.V4L2_RTC6226;
+        }
+        if (isQualcommV4l2DriverName(v4l2DriverName)) {
+            return TunerDriver.V4L2_QCOM;
+        }
+        if (isSamsungS610DriverName(v4l2DriverName)) {
+            return TunerDriver.V4L2_EXYNOS;
+        }
+        return null;
     }
 
     /**
@@ -165,6 +195,14 @@ public final class TunerDriverDetector {
         return hasFmHeliumLibrary ? TunerDriver.HAL_HELIUM : TunerDriver.NONE;
     }
 
+    private static TunerDriver getKnownSysfsDriver() {
+        return classifyKnownSysfsDriver(
+                readV4l2DriverName(),
+                readV4l2DriverLink(),
+                hasDevRadio0()
+        );
+    }
+
     private static String readV4l2DriverName() {
         return readV4l2DriverName(new File(SYSFS_RADIO0_NAME_PATH));
     }
@@ -182,6 +220,16 @@ public final class TunerDriverDetector {
         } catch (IOException | SecurityException ignored) {
             // SELinux may deny sysfs access to the unprivileged app process; treat
             // read/access failure as absent so the root native helper decides.
+            return null;
+        }
+    }
+
+    private static String readV4l2DriverLink() {
+        try {
+            return Os.readlink(SYSFS_RADIO0_DRIVER_LINK_PATH);
+        } catch (ErrnoException | SecurityException ignored) {
+            // Native fmbin still probes the same link as root when app SELinux
+            // policy prevents the unprivileged process from reading it.
             return null;
         }
     }
