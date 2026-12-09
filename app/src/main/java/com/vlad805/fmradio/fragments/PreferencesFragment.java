@@ -202,7 +202,6 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
 		if (region != null) {
 			region.setEnabled(false);
-			region.setSummary(R.string.pref_tuner_backend_checking);
 		}
 
 		final Context appContext = requireContext().getApplicationContext();
