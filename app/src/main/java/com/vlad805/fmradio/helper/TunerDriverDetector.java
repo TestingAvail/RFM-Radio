@@ -50,10 +50,14 @@ public final class TunerDriverDetector {
         );
 
         final TunerDriver resolved = resolveContextBackend(sysfsDriver, persisted, fallback);
-        if (storage != null && sysfsDriver != null && !sysfsDriver.name().equals(stored)) {
-            // Heal a stale backend token so later starts remain correct even if
-            // this process loses access to the sysfs nodes.
-            storage.setDetectedBackend(sysfsDriver.name());
+        if (
+                storage != null &&
+                sysfsDriver == TunerDriver.V4L2_RTC6226 &&
+                !TunerDriver.V4L2_RTC6226.name().equals(stored)
+        ) {
+            // RTC6226's bound-driver link is the hardware-specific signal that
+            // fixes the Sony sysfs-name permission/identity edge case.
+            storage.setDetectedBackend(TunerDriver.V4L2_RTC6226.name());
         }
         return resolved;
     }
@@ -128,11 +132,18 @@ public final class TunerDriverDetector {
             final TunerDriver persistedDriver,
             final TunerDriver fallbackDriver
     ) {
-        if (sysfsDriver != null && sysfsDriver != TunerDriver.NONE) {
-            return sysfsDriver;
+        // The RTC6226 driver link is an explicit chip identity and must fix an
+        // old cached generic-QCOM result. For other identities the native probe
+        // remains authoritative because it runs with root privileges and may
+        // see sysfs nodes hidden from the app process.
+        if (sysfsDriver == TunerDriver.V4L2_RTC6226) {
+            return TunerDriver.V4L2_RTC6226;
         }
         if (persistedDriver != null && persistedDriver != TunerDriver.NONE) {
             return persistedDriver;
+        }
+        if (sysfsDriver != null && sysfsDriver != TunerDriver.NONE) {
+            return sysfsDriver;
         }
         return fallbackDriver != null ? fallbackDriver : TunerDriver.NONE;
     }
