@@ -149,6 +149,28 @@ public class TunerDriverDetectorTest {
     }
 
     @Test
+    public void requestsPrivilegedProbeOnlyForAmbiguousLegacyQcomCache() {
+        assertTrue(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, null, TunerDriver.V4L2_QCOM
+        ));
+        assertTrue(TunerDriverDetector.shouldProbeNativeBackend(
+                true, "", "  ", TunerDriver.V4L2_QCOM
+        ));
+        assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, null, TunerDriver.V4L2_RTC6226
+        ));
+        assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
+                true, "radio-iris", null, TunerDriver.V4L2_QCOM
+        ));
+        assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, "/sys/bus/i2c/drivers/rtc6226", TunerDriver.V4L2_QCOM
+        ));
+        assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
+                false, null, null, TunerDriver.V4L2_QCOM
+        ));
+    }
+
+    @Test
     public void allowsSamsungS610DriverName() {
         assertTrue(TunerDriverDetector.isSamsungS610DriverName("s610-radio"));
         assertTrue(TunerDriverDetector.isSamsungS610DriverName("S610-RADIO\n"));
