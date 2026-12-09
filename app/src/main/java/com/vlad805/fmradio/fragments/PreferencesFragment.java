@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -39,11 +41,13 @@ import com.vlad805.fmradio.enums.TunerDriver;
 import com.vlad805.fmradio.helper.ProgressDialog;
 import com.vlad805.fmradio.helper.TunerDriverDetector;
 import com.vlad805.fmradio.preferences.BandUtils;
+import com.vlad805.fmradio.service.fm.implementation.NativeTunerController;
 
 import org.json.JSONObject;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.vlad805.fmradio.Utils.fetch;
 
@@ -55,8 +59,10 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 	private static final int REQUEST_RECORD_AUDIO_FOR_PRE_ROLL = 1001;
 	private static final String KEY_ABOUT = "pref_about";
 	private static final String KEY_INFO_VERSION = "pref_info_version";
+	private static final AtomicBoolean NATIVE_BACKEND_PROBE_STARTED = new AtomicBoolean(false);
 
 	private ProgressDialog mProgress;
+
 
 	@Override
 	public void onCreatePreferences(final Bundle savedInstanceState, final String rootKey) {
@@ -85,6 +91,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 
 		configureBackendCapabilities(driver);
 		configureInteractivePreferences(driver);
+		maybeRefreshBackendFromNative();
 	}
 
 	@Override
@@ -173,6 +180,52 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		}
 
 		super.onDisplayPreferenceDialog(preference);
+	}
+
+
+	/**
+	 * Old installations may have cached the legacy QCOM fallback before the
+	 * native detector learned to identify RTC6226 from the bound-driver link.
+	 * When the app cannot read either sysfs identity, ask the root native probe
+	 * once per process and update this live preference screen with its answer.
+	 */
+	private void maybeRefreshBackendFromNative() {
+		if (
+				!TunerDriverDetector.requiresNativeBackendProbe(requireContext()) ||
+				!NATIVE_BACKEND_PROBE_STARTED.compareAndSet(false, true)
+		) {
+			return;
+		}
+
+		final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
+		if (region != null) {
+			region.setEnabled(false);
+			region.setSummary(R.string.pref_tuner_backend_checking);
+		}
+
+		final Context appContext = requireContext().getApplicationContext();
+		new Thread(() -> {
+			final NativeTunerController.ProbeResult result =
+					NativeTunerController.probeDevice(appContext);
+			new Handler(Looper.getMainLooper()).post(() -> {
+				if (!isAdded()) {
+					return;
+				}
+
+				final ListPreference currentRegion = findPreference(Storage.Key.TUNER_REGION);
+				if (currentRegion != null) {
+					currentRegion.setEnabled(true);
+					currentRegion.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
+				}
+
+				if (result.getStatus() == NativeTunerController.ProbeResult.Status.OK) {
+					// The probe persists the token before returning. Rebuild the
+					// capabilities and preference entries without recreating the screen.
+					configureBackendCapabilities(result.getDriver());
+					configureInteractivePreferences(result.getDriver());
+				}
+			});
+		}, "RFM-BackendProbe").start();
 	}
 
 	private void configureBackendCapabilities(final TunerDriver driver) {
