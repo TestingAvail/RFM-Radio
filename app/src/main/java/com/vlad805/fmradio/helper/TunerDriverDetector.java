@@ -33,10 +33,10 @@ public final class TunerDriverDetector {
     }
 
     /**
-     * Resolves the active TunerDriver. A currently visible, recognized sysfs
-     * backend takes precedence over the persisted native probe result: the latter
-     * can be stale after an app/native-binary update. The native-reported value
-     * remains the fallback when SELinux hides both sysfs identifiers.
+     * Resolves the active TunerDriver. An explicit RTC6226 sysfs identity
+     * overrides a stale generic-QCOM cache. For other identities the privileged
+     * native probe remains authoritative because it may see nodes hidden from
+     * the unprivileged app process.
      */
     public static TunerDriver getTunerDriver(final Context context) {
         final TunerDriver sysfsDriver = getKnownSysfsDriver();
