@@ -149,15 +149,27 @@ public class TunerDriverDetectorTest {
     }
 
     @Test
-    public void requestsPrivilegedProbeOnlyForAmbiguousLegacyQcomCache() {
+    public void requestsPrivilegedProbeForAmbiguousRadio0WithMissingOrLegacyCache() {
         assertTrue(TunerDriverDetector.shouldProbeNativeBackend(
                 true, null, null, TunerDriver.V4L2_QCOM
         ));
         assertTrue(TunerDriverDetector.shouldProbeNativeBackend(
                 true, "", "  ", TunerDriver.V4L2_QCOM
         ));
+        assertTrue(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, null, null
+        ));
+        assertTrue(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, null, TunerDriver.NONE
+        ));
         assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
                 true, null, null, TunerDriver.V4L2_RTC6226
+        ));
+        assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, null, TunerDriver.V4L2_EXYNOS
+        ));
+        assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
+                true, null, null, TunerDriver.HAL_HELIUM
         ));
         assertFalse(TunerDriverDetector.shouldProbeNativeBackend(
                 true, "radio-iris", null, TunerDriver.V4L2_QCOM
