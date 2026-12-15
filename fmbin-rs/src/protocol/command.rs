@@ -12,8 +12,7 @@ const ERR_UNKNOWN: &str = "ERR_UNK_CMD";
 const ERR_UNSUPPORTED: &str = "ERR_UNSUPPORTED";
 
 fn parse_int_arg(args: &[&str], index: usize) -> Option<i32> {
-    args.get(index)
-        .and_then(|s| s.trim().parse::<i32>().ok())
+    args.get(index).and_then(|s| s.trim().parse::<i32>().ok())
 }
 
 fn parse_bool_arg(args: &[&str], index: usize) -> Option<bool> {
@@ -305,8 +304,7 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_NO_ARG);
             }
 
-            let (Some(usage), Some(config)) =
-                (parse_int_arg(&args, 1), parse_int_arg(&args, 2))
+            let (Some(usage), Some(config)) = (parse_int_arg(&args, 1), parse_int_arg(&args, 2))
             else {
                 return Response::err(ERR_INVALID_CONFIG);
             };
@@ -316,7 +314,6 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
         _ => Response::err(ERR_UNKNOWN),
     }
 }
-
 
 #[cfg(test)]
 mod tests {
