@@ -43,7 +43,7 @@ const JAPAN_PROFILE: RegionProfile = RegionProfile {
     helium_region: 2,
 };
 
-const OIRT_PROFILE: RegionProfile = RegionProfile {\n    lower_frequency_khz: 65_800,\n    upper_frequency_khz: 74_000,\n    emphasis: FM_EMPHASIS_75_US,\n    rds_standard: 2,\n    legacy_band: 5,\n    helium_region: 1,\n};\n\nconst JAPAN_WIDE_PROFILE: RegionProfile = RegionProfile {
+const OIRT_PROFILE: RegionProfile = RegionProfile {\n    lower_frequency_khz: 65_900,\n    upper_frequency_khz: 74_000,\n    emphasis: FM_EMPHASIS_75_US,\n    rds_standard: 2,\n    legacy_band: 5,\n    helium_region: 1,\n};\n\nconst JAPAN_WIDE_PROFILE: RegionProfile = RegionProfile {
     lower_frequency_khz: 76_000,
     upper_frequency_khz: 108_000,
     emphasis: FM_EMPHASIS_50_US,
@@ -61,7 +61,7 @@ pub const fn get_region_profile(region: StartupRegion) -> &'static RegionProfile
     }
 }
 
-pub const fn clamp_frequency_to_region(profile: &RegionProfile, frequency_khz: u32) -> u32 {
+pub const fn snap_oirt_frequency_khz(frequency_khz: u32) -> u32 {\n    let clamped = if frequency_khz < 65_900 { 65_900 } else if frequency_khz > 74_000 { 74_000 } else { frequency_khz };\n    let index = (clamped - 65_900 + 15) / 30;\n    let snapped = 65_900 + index * 30;\n    if snapped > 74_000 { 74_000 } else { snapped }\n}\n\npub const fn clamp_frequency_to_region(profile: &RegionProfile, frequency_khz: u32) -> u32 {
     if frequency_khz < profile.lower_frequency_khz {
         profile.lower_frequency_khz
     } else if frequency_khz > profile.upper_frequency_khz {
