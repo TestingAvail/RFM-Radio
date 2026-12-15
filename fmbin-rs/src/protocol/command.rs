@@ -11,10 +11,17 @@ const ERR_INVALID_CONFIG: &str = "ERR_IVD_CFG";
 const ERR_UNKNOWN: &str = "ERR_UNK_CMD";
 const ERR_UNSUPPORTED: &str = "ERR_UNSUPPORTED";
 
-fn parse_int_arg(args: &[&str], index: usize, fallback: i32) -> i32 {
+fn parse_int_arg(args: &[&str], index: usize) -> Option<i32> {
     args.get(index)
         .and_then(|s| s.trim().parse::<i32>().ok())
-        .unwrap_or(fallback)
+}
+
+fn parse_bool_arg(args: &[&str], index: usize) -> Option<bool> {
+    match parse_int_arg(args, index)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 fn map_backend_result(res: Result<(), &'static str>) -> Response {
@@ -83,7 +90,9 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            let freq = parse_int_arg(&args, 1, 0) as u32;
+            let Some(freq) = parse_int_arg(&args, 1).filter(|freq| *freq >= 0) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
             map_backend_result(backend.set_frequency(freq))
         }
         "jump" => {
@@ -95,7 +104,9 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            let direction = parse_int_arg(&args, 1, 1);
+            let Some(direction @ (-1 | 1)) = parse_int_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
 
             match backend.jump(direction) {
                 Ok(freq) => Response::ok(freq.to_string()),
@@ -111,7 +122,9 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            let direction = parse_int_arg(&args, 1, 1);
+            let Some(direction @ (-1 | 1)) = parse_int_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
             map_backend_result(backend.seek(direction))
         }
         "power_mode" => {
@@ -123,7 +136,12 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            map_backend_result(backend.set_power_mode(args[1] == "low"))
+            let low_power = match args[1] {
+                "low" => true,
+                "high" => false,
+                _ => return Response::err(ERR_INVALID_CONFIG),
+            };
+            map_backend_result(backend.set_power_mode(low_power))
         }
         "set_stereo" => {
             if args.len() < 2 {
@@ -134,7 +152,10 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            map_backend_result(backend.set_stereo(parse_int_arg(&args, 1, 0) == 1))
+            let Some(stereo) = parse_bool_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
+            map_backend_result(backend.set_stereo(stereo))
         }
         "set_antenna" => {
             if args.len() < 2 {
@@ -145,7 +166,10 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            map_backend_result(backend.set_antenna(parse_int_arg(&args, 1, 0)))
+            let Some(antenna) = parse_int_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
+            map_backend_result(backend.set_antenna(antenna))
         }
         "set_region" => {
             if args.len() < 2 {
@@ -204,7 +228,10 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            map_backend_result(backend.set_auto_af(parse_int_arg(&args, 1, 0) == 1))
+            let Some(enabled) = parse_bool_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
+            map_backend_result(backend.set_auto_af(enabled))
         }
         "slimbus" => {
             if args.len() < 2 {
@@ -215,7 +242,10 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            map_backend_result(backend.set_slimbus(parse_int_arg(&args, 1, 0) == 1))
+            let Some(enabled) = parse_bool_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
+            map_backend_result(backend.set_slimbus(enabled))
         }
         "set_soft_mute" => {
             if args.len() != 2 || (args[1] != "0" && args[1] != "1") {
@@ -265,15 +295,21 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            map_backend_result(backend.set_volume(parse_int_arg(&args, 1, 15)))
+            let Some(volume) = parse_int_arg(&args, 1) else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
+            map_backend_result(backend.set_volume(volume))
         }
         "set_force_use" => {
             if args.len() < 3 {
                 return Response::err(ERR_NO_ARG);
             }
 
-            let usage = parse_int_arg(&args, 1, 0);
-            let config = parse_int_arg(&args, 2, 0);
+            let (Some(usage), Some(config)) =
+                (parse_int_arg(&args, 1), parse_int_arg(&args, 2))
+            else {
+                return Response::err(ERR_INVALID_CONFIG);
+            };
 
             map_backend_result(set_audio_force_use(usage, config))
         }
