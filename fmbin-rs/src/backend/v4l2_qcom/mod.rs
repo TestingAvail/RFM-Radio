@@ -22,6 +22,7 @@ use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
 use crate::radio::region::{
     clamp_frequency_to_region, get_region_profile, snap_oirt_frequency_khz,
+    step_oirt_frequency_khz,
 };
 use crate::radio::rmssi::decode_rmssi;
 use crate::rds::rt_plus::RtPlusContext;
@@ -1310,12 +1311,18 @@ impl Backend for V4l2QcomBackend {
             return Err(ERR_FAILED);
         }
 
-        let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
-
-        let target_khz = if direction >= 0 {
-            current_khz.saturating_add(step_khz)
+        let region = *self.core.current_region.lock().unwrap();
+        let target_khz = if region == StartupRegion::Oirt {
+            // RTC6226's hardware spacing selector only exposes 50/100/200 kHz.
+            // OIRT uses a separate software raster anchored at 65.900 MHz.
+            step_oirt_frequency_khz(current_khz, direction)
         } else {
-            current_khz.saturating_sub(step_khz)
+            let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
+            if direction >= 0 {
+                current_khz.saturating_add(step_khz)
+            } else {
+                current_khz.saturating_sub(step_khz)
+            }
         };
 
         if !self.core.command_tune_frequency(target_khz) {
