@@ -16,9 +16,17 @@ fn parse_int_arg(args: &[&str], index: usize) -> Option<i32> {
 }
 
 fn parse_bool_arg(args: &[&str], index: usize) -> Option<bool> {
-    match parse_int_arg(args, index)? {
-        0 => Some(false),
-        1 => Some(true),
+    match args.get(index)?.trim() {
+        "0" | "false" => Some(false),
+        "1" | "true" => Some(true),
+        _ => None,
+    }
+}
+
+fn parse_power_mode_arg(value: &str) -> Option<bool> {
+    match value {
+        "low" | "true" => Some(true),
+        "high" | "normal" | "false" => Some(false),
         _ => None,
     }
 }
@@ -135,10 +143,8 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
                 return Response::err(ERR_UNSUPPORTED);
             };
 
-            let low_power = match args[1] {
-                "low" => true,
-                "high" => false,
-                _ => return Response::err(ERR_INVALID_CONFIG),
+            let Some(low_power) = parse_power_mode_arg(args[1]) else {
+                return Response::err(ERR_INVALID_CONFIG);
             };
             map_backend_result(backend.set_power_mode(low_power))
         }
@@ -351,6 +357,13 @@ mod tests {
         assert_eq!(parse_int_arg(&["setfreq", "-1"], 1), Some(-1));
         assert_eq!(parse_bool_arg(&["set_stereo", "2"], 1), None);
         assert_eq!(parse_bool_arg(&["set_stereo", "1"], 1), Some(true));
+        assert_eq!(parse_bool_arg(&["set_stereo", "true"], 1), Some(true));
+        assert_eq!(parse_bool_arg(&["set_stereo", "false"], 1), Some(false));
+        assert_eq!(parse_power_mode_arg("low"), Some(true));
+        assert_eq!(parse_power_mode_arg("true"), Some(true));
+        assert_eq!(parse_power_mode_arg("normal"), Some(false));
+        assert_eq!(parse_power_mode_arg("false"), Some(false));
+        assert_eq!(parse_power_mode_arg("medium"), None);
     }
 
     #[test]
