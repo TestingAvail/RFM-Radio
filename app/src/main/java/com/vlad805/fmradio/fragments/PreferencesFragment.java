@@ -347,8 +347,8 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		}
 		if (!driver.supportsJapanWide()) {
 			if (region != null) {
-				region.setEntries(R.array.pref_tuner_region_entries_narrow_japan_no_oirt);
-				region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan_no_oirt);
+				region.setEntries(R.array.pref_tuner_region_entries_narrow_japan);
+				region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan);
 				if (String.valueOf(BandUtils.BAND_JAPAN_WIDE).equals(region.getValue())) {
 					region.setValue(String.valueOf(BandUtils.BAND_JAPAN_STANDARD));
 				}
