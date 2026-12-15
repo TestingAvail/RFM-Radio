@@ -345,35 +345,48 @@ impl QcomCore {
         );
     }
 
-    fn extract_rds_af_list(&self) -> Vec<i32> {
+    fn extract_rds_af_list(&self) -> Option<Vec<i32>> {
         let mut buf = [0u8; V4L2_BUFFER_SIZE];
 
         let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_AF_LIST) else {
-            return Vec::new();
+            return None;
         };
 
         if bytes < 7 {
-            return Vec::new();
+            return None;
         }
 
         let Some(af) = parser::parse_rds_af_payload(&buf[..bytes]) else {
             log_msg!(
                 self.log,
                 "af",
-                "invalid list marker={} count={}",
+                "invalid payload marker={} count={}",
                 buf[4],
-                buf[4]
+                buf[6]
             );
-            return Vec::new();
+            return None;
         };
+
+        let tuned_frequency_khz = self.receiver_get_tuned_frequency() as i32;
+        if af.current_frequency_khz != tuned_frequency_khz {
+            log_msg!(
+                self.log,
+                "af",
+                "discard stale list for {} kHz; tuner is at {} kHz",
+                af.current_frequency_khz,
+                tuned_frequency_khz
+            );
+            return None;
+        }
 
         log_msg!(
             self.log,
             "af",
-            "parsed {} frequencies",
-            af.frequencies_khz.len()
+            "parsed {} frequencies for {} kHz",
+            af.frequencies_khz.len(),
+            af.current_frequency_khz
         );
-        af.frequencies_khz
+        Some(af.frequencies_khz)
     }
 
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
@@ -653,17 +666,18 @@ impl QcomCore {
                         );
                     }
                     TAVARUA_EVT_NEW_AF_LIST => {
-                        let list = self.extract_rds_af_list();
-                        let formatted = format_frequency_list_khz(&list);
-                        log_msg!(
-                            self.log,
-                            "af",
-                            "result count={} frequencies_khz={formatted}",
-                            list.len()
-                        );
-                        let mut patch = RadioStatePatch::empty();
-                        patch.af_khz = Some(list);
-                        self.sink.send_radio_state_patch(&patch);
+                        if let Some(list) = self.extract_rds_af_list() {
+                            let formatted = format_frequency_list_khz(&list);
+                            log_msg!(
+                                self.log,
+                                "af",
+                                "result count={} frequencies_khz={formatted}",
+                                list.len()
+                            );
+                            let mut patch = RadioStatePatch::empty();
+                            patch.af_khz = Some(list);
+                            self.sink.send_radio_state_patch(&patch);
+                        }
                     }
                     TAVARUA_EVT_RDS_AVAIL => log_msg!(self.log, "event", "rds_sync=1"),
                     TAVARUA_EVT_RDS_NOT_AVAIL => log_msg!(self.log, "event", "rds_sync=0"),
