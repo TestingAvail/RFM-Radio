@@ -273,6 +273,7 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
         return None;
     }
 
+    // A zero-entry AF list is valid and clears a previously published list.
     let count = payload[6] as usize;
 
     if count > MAX_RDS_AF_COUNT {
@@ -283,8 +284,8 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
         return None;
     }
 
-    // Reject wrapped u32 values and frequencies outside every FM broadcast
-    // profiles currently exposed by this application. Do not publish corrupt
+    // Reject wrapped u32 values and frequencies outside the FM broadcast profiles
+    // currently exposed by this application. Do not publish corrupt
     // AF entries to the app state.
     let current_frequency_khz = i32::try_from(read_le32(payload, 0)?).ok()?;
     if !(76_000..=108_000).contains(&current_frequency_khz) {
