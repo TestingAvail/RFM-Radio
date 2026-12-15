@@ -46,7 +46,7 @@ const JAPAN_PROFILE: RegionProfile = RegionProfile {
 const OIRT_PROFILE: RegionProfile = RegionProfile {
     lower_frequency_khz: 65_900,
     upper_frequency_khz: 74_000,
-    emphasis: FM_EMPHASIS_75_US,
+    emphasis: FM_EMPHASIS_50_US,
     // RTC6226 can receive RDS in OIRT; do not disable RDS merely because
     // this region uses a different frequency raster.
     rds_standard: FM_RDS_STANDARD_RDS,
