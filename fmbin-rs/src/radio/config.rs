@@ -191,10 +191,7 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
                     return Err("duplicate spacing");
                 }
 
-                let spacing = parse_strict_i32(value)
-                    .filter(|&spacing| matches!(spacing, 30 | 50 | 100 | 200))
-                    .ok_or("invalid spacing")?;
-                spacing_khz = Some(spacing);
+                spacing_khz = Some(parse_spacing_khz(value).ok_or("invalid spacing")?);
             }
             "stereo" => {
                 if stereo.is_some() {
@@ -252,9 +249,6 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
         return Err("missing required parameter");
     };
 
-    if spacing_khz == 30 && region != StartupRegion::Oirt {
-        return Err("30 kHz spacing is only valid for OIRT");
-    }
 
     let profile = get_region_profile(region);
 
