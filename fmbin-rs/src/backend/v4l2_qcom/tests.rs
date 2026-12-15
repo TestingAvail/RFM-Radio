@@ -214,7 +214,7 @@ impl V4l2Device for FakeV4l2 {
     fn read_rtc6226_fifo(
         &self,
         _fd: i32,
-        _fifo: v4l2::Rtc6226Fifo,
+        fifo: v4l2::Rtc6226Fifo,
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
         if fifo == v4l2::Rtc6226Fifo::SearchList {
