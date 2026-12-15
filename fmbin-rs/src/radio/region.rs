@@ -115,7 +115,6 @@ pub const fn clamp_frequency_to_region(profile: &RegionProfile, frequency_khz: u
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
