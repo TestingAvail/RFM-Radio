@@ -20,7 +20,9 @@ use crate::log_msg;
 use crate::protocol::state::{EventSink, MetricPatch, RadioStatePatch};
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
-use crate::radio::region::{clamp_frequency_to_region, get_region_profile, snap_oirt_frequency_khz};
+use crate::radio::region::{
+    clamp_frequency_to_region, get_region_profile, snap_oirt_frequency_khz,
+};
 use crate::radio::rmssi::decode_rmssi;
 use crate::rds::rt_plus::RtPlusContext;
 use crate::sys::android;
@@ -1280,7 +1282,11 @@ impl Backend for V4l2QcomBackend {
         }
 
         let region = *self.core.current_region.lock().unwrap();
-        let frequency_khz = if region == StartupRegion::Oirt { snap_oirt_frequency_khz(frequency_khz) } else { frequency_khz };
+        let frequency_khz = if region == StartupRegion::Oirt {
+            snap_oirt_frequency_khz(frequency_khz)
+        } else {
+            frequency_khz
+        };
 
         if !self.core.command_tune_frequency(frequency_khz) {
             return Err(ERR_FAILED);
