@@ -22,6 +22,7 @@ pub use crate::sys::v4l2_abi::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Rtc6226Fifo {
+    SearchList = 0,
     Events = 1,
     RtRds = 2,
     PsRds = 3,
@@ -34,6 +35,7 @@ pub enum Rtc6226Fifo {
 impl Rtc6226Fifo {
     pub const fn from_index(index: usize) -> Option<Self> {
         match index {
+            0 => Some(Self::SearchList),
             1 => Some(Self::Events),
             2 => Some(Self::RtRds),
             3 => Some(Self::PsRds),
