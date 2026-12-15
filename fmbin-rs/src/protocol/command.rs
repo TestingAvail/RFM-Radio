@@ -93,7 +93,7 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
             let Some(freq) = parse_int_arg(&args, 1).filter(|freq| *freq >= 0) else {
                 return Response::err(ERR_INVALID_CONFIG);
             };
-            map_backend_result(backend.set_frequency(freq))
+            map_backend_result(backend.set_frequency(freq as u32))
         }
         "jump" => {
             if args.len() < 2 {
