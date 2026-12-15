@@ -1287,7 +1287,9 @@ impl Backend for V4l2QcomBackend {
         }
 
         let region = *self.core.current_region.lock().unwrap();
-        let frequency_khz = if region == StartupRegion::Oirt {
+        let frequency_khz = if self.core.variant == QcomVariant::Rtc6226
+            && region == StartupRegion::Oirt
+        {
             snap_oirt_frequency_khz(frequency_khz)
         } else {
             frequency_khz
@@ -1316,7 +1318,9 @@ impl Backend for V4l2QcomBackend {
         }
 
         let region = *self.core.current_region.lock().unwrap();
-        let target_khz = if region == StartupRegion::Oirt {
+        let target_khz = if self.core.variant == QcomVariant::Rtc6226
+            && region == StartupRegion::Oirt
+        {
             // RTC6226's hardware spacing selector only exposes 50/100/200 kHz.
             // OIRT uses a separate software raster anchored at 65.900 MHz.
             step_oirt_frequency_khz(current_khz, direction)
