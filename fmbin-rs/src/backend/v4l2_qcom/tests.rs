@@ -440,6 +440,64 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
 }
 
 #[test]
+fn rtc6226_event_thread_survives_transient_dqbuf_errors() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EAGAIN)));
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EINTR)));
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+    assert!(backend.is_event_thread_started());
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EIO)));
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+    for _ in 0..100 {
+        if !backend.core.enabled.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    assert!(!backend.core.enabled.load(Ordering::Acquire));
+    assert!(!backend.is_event_thread_started());
+    assert!(sink.take_lines().iter().any(|line| line == r#"{"type":"event","event":"disabled"}"#));
+    backend.shutdown();
+}
+
+#[test]
 fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     // Closed FFI selector enum rejects invalid / out-of-range indices before reaching libc::read.
     assert_eq!(
