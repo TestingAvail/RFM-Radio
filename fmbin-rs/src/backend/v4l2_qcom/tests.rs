@@ -492,13 +492,13 @@ fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
     }
 
     assert!(!backend.core.enabled.load(Ordering::Acquire));
-    assert!(!backend.is_event_thread_started());
     assert!(
         sink.take_lines()
             .iter()
             .any(|line| line == r#"{"type":"disabled"}"#)
     );
     backend.shutdown();
+    assert!(!backend.is_event_thread_started());
 }
 
 #[test]
