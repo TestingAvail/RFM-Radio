@@ -464,8 +464,36 @@ impl QcomCore {
         while self.thread_running.load(Ordering::Acquire) {
             let bytes = match self.read_buffer(&mut buf, types::TAVARUA_BUF_EVENTS) {
                 Ok(n) => n,
-                Err(_) => {
+                Err(err)
+                    if matches!(
+                        err.raw_os_error(),
+                        Some(libc::EINTR | libc::EAGAIN | libc::EWOULDBLOCK)
+                    ) =>
+                {
+                    if !self.thread_running.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    // A transient interruption must not permanently kill the
+                    // event reader. Avoid a tight loop if the driver repeatedly
+                    // reports EAGAIN while its FIFO is empty.
+                    self.sys.sleep_us(1_000);
+                    continue;
+                }
+                Err(err) => {
+                    log_msg!(
+                        self.log,
+                        "event",
+                        "fatal event FIFO read error errno={:?} ({err})",
+                        err.raw_os_error()
+                    );
                     self.scan_state.lock().unwrap().reset();
+                    self.thread_running.store(false, Ordering::Release);
+                    self.enabled.store(false, Ordering::Release);
+                    self.power_on_completed.store(false, Ordering::Release);
+                    self.storage.lock().unwrap().state = FmTunerState::Off;
+                    self.clear_direct_init_marker();
+                    self.sink.send_native_event("disabled");
                     break;
                 }
             };
