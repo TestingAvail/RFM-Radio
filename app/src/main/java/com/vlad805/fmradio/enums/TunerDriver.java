@@ -67,6 +67,10 @@ public enum TunerDriver {
         return mSupportsStereoDetection;
     }
 
+    public boolean supportsOirtBand() {
+        return this == V4L2_RTC6226;
+    }
+
     public int getJapanStandardUpperKhz() {
         return mJapanStandardUpperKhz;
     }
