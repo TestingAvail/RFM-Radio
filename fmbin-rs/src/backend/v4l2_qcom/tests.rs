@@ -623,9 +623,15 @@ fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
     };
 
     backend.enable(&cfg).unwrap();
-    dev.push_event(Ok(vec![19])); // NEW_ODA
-    thread::sleep(Duration::from_millis(5));
+    dev.push_event(Ok(vec![19, 1])); // NEW_ODA followed by TUNE_SUCC sentinel
+    for _ in 0..100 {
+        if sink.lines().iter().any(|line| line.contains("frequency_khz")) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
 
+    assert!(sink.lines().iter().any(|line| line.contains("frequency_khz")));
     assert!(!dev
         .ctrls_written
         .lock()
