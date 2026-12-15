@@ -1,4 +1,5 @@
 name: Xperia 5 IV test build
+# CI SDK platform aligned to compileSdk 36.
 
 on:
   push:
