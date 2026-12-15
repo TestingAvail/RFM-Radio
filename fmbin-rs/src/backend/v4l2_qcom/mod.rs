@@ -969,6 +969,12 @@ impl QcomCore {
 
         log_msg!(self.log, "rds", "system={}", system as i32);
 
+        if self.variant == QcomVariant::Rtc6226 {
+            // The RTC6226 driver performs PS/RT decoding in-kernel. Its
+            // Qualcomm-compatible group mask/proc/buffer controls are no-ops.
+            return true;
+        }
+
         if system != types::RdsSystem::None {
             // Set RT/PS/AF in both shifted (bits 3..5) and unshifted (bits 0..2)
             // positions: newer radio-iris kernels (e.g. Redmi 4A 4.9) check bits 0..2
