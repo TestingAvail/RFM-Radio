@@ -418,3 +418,61 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
 
     backend.shutdown();
 }
+
+
+#[test]
+fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend =
+        V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+
+    assert_eq!(backend.set_antenna(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_auto_af(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
+    assert!(dev.ctrls_written.lock().unwrap().is_empty());
+
+    backend.shutdown();
+}
+
+
+#[test]
+fn oirt_region_is_restricted_to_the_rtc6226_variant() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let iris = V4l2QcomBackend::with_deps(QcomVariant::Iris, dev, sink, sys);
+
+    let config = StartupConfig {
+        frequency_khz: 65_900,
+        region: StartupRegion::Oirt,
+        spacing_khz: 30,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    assert_eq!(iris.enable(&config), Err(ERR_UNSUPPORTED));
+    assert_eq!(iris.set_region(StartupRegion::Oirt), Err(ERR_UNSUPPORTED));
+}
+
+#[test]
+fn rtc6226_oirt_refuses_hardware_seek_and_scan_on_the_wrong_raster() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend =
+        V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    backend.set_region(StartupRegion::Oirt).unwrap();
+
+    assert_eq!(backend.seek(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.search(), Err(ERR_UNSUPPORTED));
+
+    backend.shutdown();
+}

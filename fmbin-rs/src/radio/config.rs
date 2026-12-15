@@ -6,6 +6,7 @@ pub enum StartupRegion {
     UnitedStates,
     Japan,
     JapanWide,
+    Oirt,
 }
 
 impl StartupRegion {
@@ -15,6 +16,7 @@ impl StartupRegion {
             "us" => Some(Self::UnitedStates),
             "jp" => Some(Self::Japan),
             "jp_wide" => Some(Self::JapanWide),
+            "oirt" => Some(Self::Oirt),
             _ => None,
         }
     }
@@ -25,6 +27,7 @@ impl StartupRegion {
             Self::UnitedStates => "us",
             Self::Japan => "jp",
             Self::JapanWide => "jp_wide",
+            Self::Oirt => "oirt",
         }
     }
 }
@@ -172,7 +175,7 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
                 }
 
                 let freq = parse_strict_i32(value)
-                    .filter(|&f| (76_000..=108_000).contains(&f))
+                    .filter(|&f| (65_900..=108_000).contains(&f))
                     .ok_or("invalid freq")?;
                 frequency_khz = Some(freq as u32);
             }
@@ -188,7 +191,10 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
                     return Err("duplicate spacing");
                 }
 
-                spacing_khz = Some(parse_spacing_khz(value).ok_or("invalid spacing")?);
+                let spacing = parse_strict_i32(value)
+                    .filter(|&spacing| matches!(spacing, 30 | 50 | 100 | 200))
+                    .ok_or("invalid spacing")?;
+                spacing_khz = Some(spacing);
             }
             "stereo" => {
                 if stereo.is_some() {
@@ -245,6 +251,10 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
     else {
         return Err("missing required parameter");
     };
+
+    if spacing_khz == 30 && region != StartupRegion::Oirt {
+        return Err("30 kHz spacing is only valid for OIRT");
+    }
 
     let profile = get_region_profile(region);
 

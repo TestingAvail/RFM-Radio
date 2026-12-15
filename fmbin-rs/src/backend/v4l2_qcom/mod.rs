@@ -20,7 +20,9 @@ use crate::log_msg;
 use crate::protocol::state::{EventSink, MetricPatch, RadioStatePatch};
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
-use crate::radio::region::{clamp_frequency_to_region, get_region_profile};
+use crate::radio::region::{
+    clamp_frequency_to_region, get_region_profile, snap_oirt_frequency_khz, step_oirt_frequency_khz,
+};
 use crate::radio::rmssi::decode_rmssi;
 use crate::rds::rt_plus::RtPlusContext;
 use crate::sys::android;
@@ -31,6 +33,7 @@ const QCOM_LOG: Logger = Logger::new("qcv4l2");
 const RTC6226_LOG: Logger = Logger::new("rtc6226");
 
 const ERR_FAILED: &str = "ERR_FAILED";
+const ERR_UNSUPPORTED: &str = "ERR_UNSUPPORTED";
 const ERR_ALREADY_ENABLED: &str = "ERR_ALREADY_ENABLED";
 const ERR_INVALID_ANTENNA: &str = "ERR_UNV_ANT";
 const ERR_CANT_SET_REGION: &str = "ERR_CNS_REG";
@@ -1169,6 +1172,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn enable(&self, config: &StartupConfig) -> BackendResult {
+        if config.region == StartupRegion::Oirt && self.core.variant != QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if self.core.variant == QcomVariant::Rtc6226 {
             self.core
                 .rtc6226_reported_stereo
@@ -1279,6 +1286,13 @@ impl Backend for V4l2QcomBackend {
             return Err(ERR_FAILED);
         }
 
+        let region = *self.core.current_region.lock().unwrap();
+        let frequency_khz = if region == StartupRegion::Oirt {
+            snap_oirt_frequency_khz(frequency_khz)
+        } else {
+            frequency_khz
+        };
+
         if !self.core.command_tune_frequency(frequency_khz) {
             return Err(ERR_FAILED);
         }
@@ -1301,12 +1315,18 @@ impl Backend for V4l2QcomBackend {
             return Err(ERR_FAILED);
         }
 
-        let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
-
-        let target_khz = if direction >= 0 {
-            current_khz.saturating_add(step_khz)
+        let region = *self.core.current_region.lock().unwrap();
+        let target_khz = if region == StartupRegion::Oirt {
+            // RTC6226's hardware spacing selector only exposes 50/100/200 kHz.
+            // OIRT uses a separate software raster anchored at 65.900 MHz.
+            step_oirt_frequency_khz(current_khz, direction)
         } else {
-            current_khz.saturating_sub(step_khz)
+            let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
+            if direction >= 0 {
+                current_khz.saturating_add(step_khz)
+            } else {
+                current_khz.saturating_sub(step_khz)
+            }
         };
 
         if !self.core.command_tune_frequency(target_khz) {
@@ -1321,6 +1341,12 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn seek(&self, direction: i32) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226
+            && *self.core.current_region.lock().unwrap() == StartupRegion::Oirt
+        {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if !self.core.scan_state.lock().unwrap().begin_seek() {
             log_msg!(
                 self.core.log,
@@ -1401,6 +1427,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_antenna(&self, antenna: i32) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         log_msg!(self.core.log, "setup", "set antenna={antenna}");
 
         if self.core.receiver_set_antenna(antenna as u8) {
@@ -1411,6 +1441,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_region(&self, region: StartupRegion) -> BackendResult {
+        if region == StartupRegion::Oirt && self.core.variant != QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if self.core.command_search_busy() {
             return Err(ERR_FAILED);
         }
@@ -1448,7 +1482,11 @@ impl Backend for V4l2QcomBackend {
             return Ok(());
         }
 
-        let target = clamp_frequency_to_region(profile, current_freq);
+        let target = if region == StartupRegion::Oirt {
+            snap_oirt_frequency_khz(current_freq)
+        } else {
+            clamp_frequency_to_region(profile, current_freq)
+        };
 
         if target == current_freq {
             Ok(())
@@ -1473,6 +1511,12 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn search(&self) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226
+            && *self.core.current_region.lock().unwrap() == StartupRegion::Oirt
+        {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if !self.core.scan_state.lock().unwrap().start() {
             log_msg!(
                 self.core.log,
@@ -1537,6 +1581,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         log_msg!(self.core.log, "af", "set auto={}", i32::from(enabled));
 
         if self
@@ -1566,6 +1614,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_notch_filter(&self, mode: i32) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if !(0..=2).contains(&mode) {
             return Err(ERR_FAILED);
         }
