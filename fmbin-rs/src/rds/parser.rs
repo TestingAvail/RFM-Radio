@@ -283,12 +283,23 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
         return None;
     }
 
-    let current_frequency_khz = read_le32(payload, 0)? as i32;
+    // Reject wrapped u32 values and frequencies outside every FM broadcast
+    // profile supported by this application (including the experimental OIRT
+    // profile). Do not publish corrupt AF entries to the app state.
+    let current_frequency_khz = i32::try_from(read_le32(payload, 0)?).ok()?;
+    if !(65_000..=108_000).contains(&current_frequency_khz) {
+        return None;
+    }
+
     let mut frequencies_khz = Vec::with_capacity(count);
 
     for i in 0..count {
         let offset = AF_METADATA_SIZE + i * AF_ENTRY_SIZE;
-        frequencies_khz.push(read_le32(payload, offset)? as i32);
+        let frequency_khz = i32::try_from(read_le32(payload, offset)?).ok()?;
+        if !(65_000..=108_000).contains(&frequency_khz) {
+            return None;
+        }
+        frequencies_khz.push(frequency_khz);
     }
 
     Some(RdsAfList {
