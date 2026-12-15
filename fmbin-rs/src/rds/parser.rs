@@ -275,7 +275,7 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
 
     let count = payload[6] as usize;
 
-    if count == 0 || count > MAX_RDS_AF_COUNT {
+    if count > MAX_RDS_AF_COUNT {
         return None;
     }
 
