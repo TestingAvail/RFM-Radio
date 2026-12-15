@@ -43,7 +43,7 @@ const JAPAN_PROFILE: RegionProfile = RegionProfile {
     helium_region: 2,
 };
 
-const JAPAN_WIDE_PROFILE: RegionProfile = RegionProfile {
+const OIRT_PROFILE: RegionProfile = RegionProfile {\n    lower_frequency_khz: 65_800,\n    upper_frequency_khz: 74_000,\n    emphasis: FM_EMPHASIS_75_US,\n    rds_standard: 2,\n    legacy_band: 5,\n    helium_region: 1,\n};\n\nconst JAPAN_WIDE_PROFILE: RegionProfile = RegionProfile {
     lower_frequency_khz: 76_000,
     upper_frequency_khz: 108_000,
     emphasis: FM_EMPHASIS_50_US,
@@ -57,7 +57,7 @@ pub const fn get_region_profile(region: StartupRegion) -> &'static RegionProfile
         StartupRegion::Europe => &EUROPE_PROFILE,
         StartupRegion::UnitedStates => &UNITED_STATES_PROFILE,
         StartupRegion::Japan => &JAPAN_PROFILE,
-        StartupRegion::JapanWide => &JAPAN_WIDE_PROFILE,
+        StartupRegion::JapanWide => &JAPAN_WIDE_PROFILE,\n        StartupRegion::Oirt => &OIRT_PROFILE,
     }
 }
 
