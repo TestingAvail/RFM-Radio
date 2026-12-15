@@ -904,6 +904,42 @@ Disable writes receiver state off and stops `fm_dl`, then returns before the
 hardware disabled event. The event thread closes the descriptor later. This
 asynchronous ownership is important during rollback and process termination.
 
+### Richwave RTC6226 V4L2 variant
+
+The `v4l2_rtc6226` backend uses the shared V4L2 core with RTC6226-specific
+transport and control semantics. It always bypasses the Qualcomm `fm_dl`
+bootstrap and probes readiness with `VIDIOC_G_TUNER`.
+
+The production RTC6226 kernel driver has two important ABI constraints:
+
+- `VIDIOC_S_HW_FREQ_SEEK` explicitly returns `-EWOULDBLOCK` while the file is
+  opened with `O_NONBLOCK`. The backend therefore clears that flag after open.
+  Its event FIFO is intentionally blocking; `SIGUSR1` interrupts the event
+  thread during shutdown.
+- `VIDIOC_DQBUF` rejects lengths greater than `STD_BUF_SIZE` (128 bytes).
+  RTC6226 reads therefore stage DQBUF into 128 bytes even though the shared
+  Qualcomm event parser uses a larger caller buffer. If DQBUF returns
+  `ENOTTY`, the fallback calls the driver's special
+  `read(fd, buf, fifo_index)` ABI; the third argument is a FIFO selector, not
+  a byte count.
+
+The RTC6226 private controls are not interchangeable with their Qualcomm
+namesakes. `RDSON` toggles the chip's RDS enable/interrupt bits and resets
+queued RDS data; `RDS_STD` enables RDS and STC interrupts. The kernel performs
+PS/RT/AF/RT+ processing itself, so the Qualcomm RDS group-mask, group-proc,
+data-buffer, and PS-all controls are no-ops and are skipped. The driver accepts
+`ANTENNA` and `AF_JUMP` but implements neither; `LP_MODE` only gates RDS
+interrupts rather than putting the tuner into a power-saving state. Notch-filter
+control is not implemented. These must not be exposed as working RTC6226
+features.
+
+Stereo status comes from `VIDIOC_G_TUNER.rxsubchans`; that ioctl also queues
+stereo/mono events, which the RTC6226 event handler ignores to avoid publishing
+stale state. The driver's hardware `SEEK` and ordinary `SCAN` modes remain
+available on the hardware channel-spacing grid. OIRT's 30 kHz channel raster is
+software-only, so hardware seek/scan is refused in OIRT rather than silently
+skipping channels.
+
 ## Shared RDS and JSON Behavior
 
 `rds_parser.cpp` centralizes payload interpretation used by both backends where
