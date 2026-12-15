@@ -22,6 +22,7 @@ pub use crate::sys::v4l2_abi::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Rtc6226Fifo {
+    /// DQBUF-only; the special read() ABI uses its FIFO index as count, and count=0 is a no-op.
     SearchList = 0,
     Events = 1,
     RtRds = 2,
@@ -68,7 +69,7 @@ pub trait V4l2Device: Send + Sync {
     fn dqbuf(&self, fd: i32, buf_type: u32, index: u32, dst: &mut [u8]) -> io::Result<usize>;
     fn read_bytes(&self, fd: i32, dst: &mut [u8]) -> io::Result<usize>;
 
-    /// Reads one RTC6226 FIFO using the driver's count-as-selector `read(fd, buf, fifo)` ABI.
+    /// Reads one RTC6226 FIFO using the driver's count-as-selector `read(fd, buf, fifo)` ABI (all selectors except FIFO 0).
     /// The closed [`Rtc6226Fifo`] selector and fixed 256-byte buffer guarantee memory safety.
     fn read_rtc6226_fifo(
         &self,
