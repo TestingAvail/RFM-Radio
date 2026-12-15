@@ -24,6 +24,7 @@ use crate::sys::v4l2::{self, RealV4l2Device, V4l2Device};
 
 const EXYNOS_LOG: Logger = Logger::new("exynos");
 const ERR_FAILED: &str = "ERR_FAILED";
+const ERR_UNSUPPORTED: &str = "ERR_UNSUPPORTED";
 const ERR_CANT_SET_REGION: &str = "ERR_CNS_REG";
 const RDS_POLL_TIMEOUT_MS: i32 = 50;
 const RDS_THREAD_STOP_MAX_ATTEMPTS: usize = 100;
@@ -980,6 +981,10 @@ impl Backend for V4l2ExynosBackend {
     }
 
     fn enable(&self, config: &StartupConfig) -> BackendResult {
+        if config.region == StartupRegion::Oirt {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         log_msg!(
             self.core.log,
             "enable",
@@ -1327,6 +1332,10 @@ impl Backend for V4l2ExynosBackend {
     }
 
     fn set_region(&self, region: StartupRegion) -> BackendResult {
+        if region == StartupRegion::Oirt {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if self.core.is_scan_or_seek_active() {
             return Err(ERR_FAILED);
         }
