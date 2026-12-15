@@ -422,7 +422,7 @@ impl QcomCore {
         }
 
         let (kind, base_frequency_khz) = if self.variant == QcomVariant::Rtc6226 {
-            (parser::RdsSearchListKind::RelativeOffsets, lower_limit)
+            (parser::RdsSearchListKind::RelativeOffsets, lower_limit as i32)
         } else {
             (parser::RdsSearchListKind::AbsoluteChannels, 0)
         };
