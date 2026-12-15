@@ -468,7 +468,6 @@ fn rtc6226_event_thread_survives_transient_dqbuf_errors() {
 fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
     let dev = FakeV4l2::new();
     dev.push_event(Ok(vec![0])); // RADIO_READY
-    dev.push_event(Err(io::Error::from_raw_os_error(libc::EIO)));
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
     let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink.clone(), sys);
@@ -484,6 +483,7 @@ fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
     };
 
     backend.enable(&cfg).unwrap();
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EIO)));
     for _ in 0..100 {
         if !backend.core.enabled.load(Ordering::Acquire) {
             break;
@@ -643,7 +643,7 @@ fn rtc6226_discards_af_list_for_a_different_tuned_station() {
         if sink
             .lines()
             .iter()
-            .any(|line| line.contains("frequency_khz"))
+            .any(|line| line.contains("\"frequency\""))
         {
             break;
         }
@@ -651,7 +651,7 @@ fn rtc6226_discards_af_list_for_a_different_tuned_station() {
     }
 
     let lines = sink.lines();
-    assert!(lines.iter().any(|line| line.contains("frequency_khz")));
+    assert!(lines.iter().any(|line| line.contains("\"frequency\"")));
     assert!(
         !lines.iter().any(|line| line.contains("af_khz")),
         "stale AF list must not be published: {lines:?}"
