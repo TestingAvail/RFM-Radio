@@ -686,11 +686,19 @@ impl QcomCore {
                 }
             };
             if let Err(err) = self.v4l2.dev.set_fd_flags(fd, flags & !libc::O_NONBLOCK) {
-                log_msg!(self.log, "open", "RTC6226 requires blocking fd for hardware seek: {err}");
+                log_msg!(
+                    self.log,
+                    "open",
+                    "RTC6226 requires blocking fd for hardware seek: {err}"
+                );
                 self.v4l2.close_device();
                 return false;
             }
-            log_msg!(self.log, "open", "RTC6226 fd configured for blocking V4L2 seek/read");
+            log_msg!(
+                self.log,
+                "open",
+                "RTC6226 fd configured for blocking V4L2 seek/read"
+            );
         }
 
         self.sys.sleep_us(700_000);
@@ -817,7 +825,11 @@ impl QcomCore {
             log_msg!(self.log, "setup", "failed to change antenna");
             return false;
         } else if self.variant == QcomVariant::Rtc6226 {
-            log_msg!(self.log, "setup", "RTC6226 driver exposes antenna control as a no-op; skipping");
+            log_msg!(
+                self.log,
+                "setup",
+                "RTC6226 driver exposes antenna control as a no-op; skipping"
+            );
         }
 
         if !is_direct {
@@ -1275,7 +1287,11 @@ impl Backend for V4l2QcomBackend {
         if self.core.variant == QcomVariant::Rtc6226 && config.auto_af {
             // The preference may have been persisted on a different tuner. The
             // RTC6226 driver accepts AF_JUMP as a no-op, so ignore it at startup.
-            log_msg!(self.core.log, "af", "auto AF requested but unsupported by RTC6226; ignoring");
+            log_msg!(
+                self.core.log,
+                "af",
+                "auto AF requested but unsupported by RTC6226; ignoring"
+            );
         } else if let Err(e) = self.set_auto_af(config.auto_af) {
             return self.core.rollback_enable(e);
         }
@@ -1320,13 +1336,12 @@ impl Backend for V4l2QcomBackend {
         }
 
         let region = *self.core.current_region.lock().unwrap();
-        let frequency_khz = if self.core.variant == QcomVariant::Rtc6226
-            && region == StartupRegion::Oirt
-        {
-            snap_oirt_frequency_khz(frequency_khz)
-        } else {
-            frequency_khz
-        };
+        let frequency_khz =
+            if self.core.variant == QcomVariant::Rtc6226 && region == StartupRegion::Oirt {
+                snap_oirt_frequency_khz(frequency_khz)
+            } else {
+                frequency_khz
+            };
 
         if !self.core.command_tune_frequency(frequency_khz) {
             return Err(ERR_FAILED);
@@ -1351,20 +1366,19 @@ impl Backend for V4l2QcomBackend {
         }
 
         let region = *self.core.current_region.lock().unwrap();
-        let target_khz = if self.core.variant == QcomVariant::Rtc6226
-            && region == StartupRegion::Oirt
-        {
-            // RTC6226's hardware spacing selector only exposes 50/100/200 kHz.
-            // OIRT uses a separate software raster anchored at 65.900 MHz.
-            step_oirt_frequency_khz(current_khz, direction)
-        } else {
-            let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
-            if direction >= 0 {
-                current_khz.saturating_add(step_khz)
+        let target_khz =
+            if self.core.variant == QcomVariant::Rtc6226 && region == StartupRegion::Oirt {
+                // RTC6226's hardware spacing selector only exposes 50/100/200 kHz.
+                // OIRT uses a separate software raster anchored at 65.900 MHz.
+                step_oirt_frequency_khz(current_khz, direction)
             } else {
-                current_khz.saturating_sub(step_khz)
-            }
-        };
+                let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
+                if direction >= 0 {
+                    current_khz.saturating_add(step_khz)
+                } else {
+                    current_khz.saturating_sub(step_khz)
+                }
+            };
 
         if !self.core.command_tune_frequency(target_khz) {
             return Err(ERR_FAILED);
@@ -1421,7 +1435,11 @@ impl Backend for V4l2QcomBackend {
     fn set_power_mode(&self, low_power: bool) -> BackendResult {
         if self.core.variant == QcomVariant::Rtc6226 {
             // RTC6226 LP_MODE only gates RDS interrupts; it is not a tuner power mode.
-            return if low_power { Err(ERR_UNSUPPORTED) } else { Ok(()) };
+            return if low_power {
+                Err(ERR_UNSUPPORTED)
+            } else {
+                Ok(())
+            };
         }
 
         if self.core.command_search_busy() {
@@ -1625,7 +1643,11 @@ impl Backend for V4l2QcomBackend {
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
         if self.core.variant == QcomVariant::Rtc6226 {
             // The RTC6226 kernel driver accepts AF_JUMP but implements it as a no-op.
-            return if enabled { Err(ERR_UNSUPPORTED) } else { Ok(()) };
+            return if enabled {
+                Err(ERR_UNSUPPORTED)
+            } else {
+                Ok(())
+            };
         }
 
         log_msg!(self.core.log, "af", "set auto={}", i32::from(enabled));
