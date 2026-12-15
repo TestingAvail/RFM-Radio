@@ -22,6 +22,8 @@ pub use crate::sys::v4l2_abi::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Rtc6226Fifo {
+    /// DQBUF-only; the special read() ABI uses its FIFO index as count, and count=0 is a no-op.
+    SearchList = 0,
     Events = 1,
     RtRds = 2,
     PsRds = 3,
@@ -34,6 +36,7 @@ pub enum Rtc6226Fifo {
 impl Rtc6226Fifo {
     pub const fn from_index(index: usize) -> Option<Self> {
         match index {
+            0 => Some(Self::SearchList),
             1 => Some(Self::Events),
             2 => Some(Self::RtRds),
             3 => Some(Self::PsRds),
@@ -66,7 +69,7 @@ pub trait V4l2Device: Send + Sync {
     fn dqbuf(&self, fd: i32, buf_type: u32, index: u32, dst: &mut [u8]) -> io::Result<usize>;
     fn read_bytes(&self, fd: i32, dst: &mut [u8]) -> io::Result<usize>;
 
-    /// Reads one RTC6226 FIFO using the driver's count-as-selector `read(fd, buf, fifo)` ABI.
+    /// Reads one RTC6226 FIFO using the driver's count-as-selector `read(fd, buf, fifo)` ABI (all selectors except FIFO 0).
     /// The closed [`Rtc6226Fifo`] selector and fixed 256-byte buffer guarantee memory safety.
     fn read_rtc6226_fifo(
         &self,
@@ -190,6 +193,10 @@ impl V4l2Device for RealV4l2Device {
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
         let selector = fifo.as_selector();
+        if selector == 0 {
+            // read(2) with count=0 is a no-op; the search-list FIFO is DQBUF-only.
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
         debug_assert!(selector <= dst.len());
         let n = unsafe { libc::read(fd, dst.as_mut_ptr().cast(), selector) };
 

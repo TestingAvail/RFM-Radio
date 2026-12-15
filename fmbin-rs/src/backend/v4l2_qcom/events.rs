@@ -14,6 +14,8 @@ use crate::sys::signal;
 use crate::sys::v4l2::{Rtc6226Fifo, V4L2_BUF_TYPE_PRIVATE, V4l2Tuner};
 
 const V4L2_BUFFER_SIZE: usize = 256;
+// The RTC6226 kernel driver's DQBUF and read paths are capped at STD_BUF_SIZE (128 bytes).
+const RTC6226_BUFFER_SIZE: usize = 128;
 
 const TAVARUA_EVT_RADIO_READY: u8 = 0;
 const TAVARUA_EVT_TUNE_SUCC: u8 = 1;
@@ -109,8 +111,15 @@ impl QcomCore {
         };
 
         if !self.rtc6226_read_fallback.load(Ordering::Acquire) {
-            match self.read_buffer_dqbuf(buf, index) {
-                Ok(bytes) => return Ok(bytes),
+            let mut dqbuf_staging = [0u8; RTC6226_BUFFER_SIZE];
+            match self.read_buffer_dqbuf(&mut dqbuf_staging, index) {
+                Ok(bytes) => {
+                    if bytes > buf.len() {
+                        return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+                    }
+                    buf[..bytes].copy_from_slice(&dqbuf_staging[..bytes]);
+                    return Ok(bytes);
+                }
                 Err(err) if err.raw_os_error() == Some(libc::ENOTTY) => {
                     self.rtc6226_read_fallback.store(true, Ordering::Release);
                     log_msg!(
@@ -121,6 +130,11 @@ impl QcomCore {
                 }
                 Err(err) => return Err(err),
             }
+        }
+
+        if fifo == Rtc6226Fifo::SearchList {
+            // read(2) with count=0 is a no-op; FIFO 0 is available through DQBUF only.
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
         }
 
         let mut staging = [0u8; V4L2_BUFFER_SIZE];
@@ -147,10 +161,11 @@ impl QcomCore {
                 Ok(bytes)
             }
             Err(err) => {
-                #[allow(unreachable_patterns)]
                 if matches!(
                     err.raw_os_error(),
-                    Some(libc::EAGAIN | libc::EWOULDBLOCK | libc::EINTR)
+                    Some(code) if code == libc::EAGAIN
+                        || code == libc::EWOULDBLOCK
+                        || code == libc::EINTR
                 ) {
                     return Ok(0);
                 }
@@ -330,40 +345,53 @@ impl QcomCore {
         );
     }
 
-    fn extract_rds_af_list(&self) -> Vec<i32> {
+    fn extract_rds_af_list(&self) -> Option<Vec<i32>> {
         let mut buf = [0u8; V4L2_BUFFER_SIZE];
 
         let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_AF_LIST) else {
-            return Vec::new();
+            return None;
         };
 
         if bytes < 7 {
-            return Vec::new();
+            return None;
         }
 
         let Some(af) = parser::parse_rds_af_payload(&buf[..bytes]) else {
             log_msg!(
                 self.log,
                 "af",
-                "invalid list marker={} count={}",
+                "invalid payload marker={} count={}",
                 buf[4],
-                buf[4]
+                buf[6]
             );
-            return Vec::new();
+            return None;
         };
+
+        let tuned_frequency_khz = self.receiver_get_tuned_frequency() as i32;
+        if af.current_frequency_khz != tuned_frequency_khz {
+            log_msg!(
+                self.log,
+                "af",
+                "discard stale list for {} kHz; tuner is at {} kHz",
+                af.current_frequency_khz,
+                tuned_frequency_khz
+            );
+            return None;
+        }
 
         log_msg!(
             self.log,
             "af",
-            "parsed {} frequencies",
-            af.frequencies_khz.len()
+            "parsed {} frequencies for {} kHz",
+            af.frequencies_khz.len(),
+            af.current_frequency_khz
         );
-        af.frequencies_khz
+        Some(af.frequencies_khz)
     }
 
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
     /// kept as a hardware-tested parser in case search-list mode is re-enabled.
-    fn extract_search_station_list(&self) -> Vec<u32> {
+    pub(crate) fn extract_search_station_list(&self) -> Vec<u32> {
         let mut buf = [0u8; 100];
         let mut tuner = V4l2Tuner::default();
         let tuner_ok = self
@@ -406,11 +434,18 @@ impl QcomCore {
             return Vec::new();
         }
 
-        let Some(stations) = parser::parse_rds_search_list_payload(
-            &buf[..bytes],
-            parser::RdsSearchListKind::AbsoluteChannels,
-            0,
-        ) else {
+        let (kind, base_frequency_khz) = if self.variant == QcomVariant::Rtc6226 {
+            (
+                parser::RdsSearchListKind::RelativeOffsets,
+                lower_limit as i32,
+            )
+        } else {
+            (parser::RdsSearchListKind::AbsoluteChannels, 0)
+        };
+
+        let Some(stations) =
+            parser::parse_rds_search_list_payload(&buf[..bytes], kind, base_frequency_khz)
+        else {
             log_msg!(self.log, "search", "parse station list failed");
             return Vec::new();
         };
@@ -442,11 +477,48 @@ impl QcomCore {
         while self.thread_running.load(Ordering::Acquire) {
             let bytes = match self.read_buffer(&mut buf, types::TAVARUA_BUF_EVENTS) {
                 Ok(n) => n,
-                Err(_) => {
+                Err(err)
+                    if matches!(
+                        err.raw_os_error(),
+                        Some(code) if code == libc::EINTR
+                            || code == libc::EAGAIN
+                            || code == libc::EWOULDBLOCK
+                    ) =>
+                {
+                    if !self.thread_running.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    // A transient interruption must not permanently kill the
+                    // event reader. Avoid a tight loop if the driver repeatedly
+                    // reports EAGAIN while its FIFO is empty.
+                    self.sys.sleep_us(1_000);
+                    continue;
+                }
+                Err(err) => {
+                    log_msg!(
+                        self.log,
+                        "event",
+                        "fatal event FIFO read error errno={:?} ({err})",
+                        err.raw_os_error()
+                    );
                     self.scan_state.lock().unwrap().reset();
+                    self.thread_running.store(false, Ordering::Release);
+                    self.enabled.store(false, Ordering::Release);
+                    self.power_on_completed.store(false, Ordering::Release);
+                    self.storage.lock().unwrap().state = FmTunerState::Off;
+                    self.clear_direct_init_marker();
+                    self.sink.send_native_event("disabled");
                     break;
                 }
             };
+
+            if bytes == 0 {
+                // Some V4L2 implementations can report an empty dequeue rather
+                // than EAGAIN. Keep the event thread from spinning at 100% CPU.
+                self.sys.sleep_us(1_000);
+                continue;
+            }
 
             let mut stop_loop = false;
 
@@ -594,24 +666,35 @@ impl QcomCore {
                         );
                     }
                     TAVARUA_EVT_NEW_AF_LIST => {
-                        let list = self.extract_rds_af_list();
-                        let formatted = format_frequency_list_khz(&list);
-                        log_msg!(
-                            self.log,
-                            "af",
-                            "result count={} frequencies_khz={formatted}",
-                            list.len()
-                        );
-                        let mut patch = RadioStatePatch::empty();
-                        patch.af_khz = Some(list);
-                        self.sink.send_radio_state_patch(&patch);
+                        if let Some(list) = self.extract_rds_af_list() {
+                            let formatted = format_frequency_list_khz(&list);
+                            log_msg!(
+                                self.log,
+                                "af",
+                                "result count={} frequencies_khz={formatted}",
+                                list.len()
+                            );
+                            let mut patch = RadioStatePatch::empty();
+                            patch.af_khz = Some(list);
+                            self.sink.send_radio_state_patch(&patch);
+                        }
                     }
                     TAVARUA_EVT_RDS_AVAIL => log_msg!(self.log, "event", "rds_sync=1"),
                     TAVARUA_EVT_RDS_NOT_AVAIL => log_msg!(self.log, "event", "rds_sync=0"),
                     TAVARUA_EVT_NEW_ODA => {
                         log_msg!(self.log, "event", "oda_available=1");
-                        self.v4l2
-                            .set_ctrl(V4L2_CTRL_RDS_GROUP_MASK, types::V4L2_QCOM_RDS_1A_GROUP_MASK);
+                        if self.variant == QcomVariant::Iris {
+                            self.v4l2.set_ctrl(
+                                V4L2_CTRL_RDS_GROUP_MASK,
+                                types::V4L2_QCOM_RDS_1A_GROUP_MASK,
+                            );
+                        } else {
+                            log_msg!(
+                                self.log,
+                                "event",
+                                "RTC6226 does not implement Qualcomm RDS group filtering"
+                            );
+                        }
                     }
                     TAVARUA_EVT_NEW_RT_PLUS => {
                         log_msg!(self.log, "event", "rt_plus_available=1");

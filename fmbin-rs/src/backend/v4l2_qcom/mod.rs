@@ -20,7 +20,9 @@ use crate::log_msg;
 use crate::protocol::state::{EventSink, MetricPatch, RadioStatePatch};
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
-use crate::radio::region::{clamp_frequency_to_region, get_region_profile};
+use crate::radio::region::{
+    clamp_frequency_to_region, get_region_profile,
+};
 use crate::radio::rmssi::decode_rmssi;
 use crate::rds::rt_plus::RtPlusContext;
 use crate::sys::android;
@@ -31,6 +33,7 @@ const QCOM_LOG: Logger = Logger::new("qcv4l2");
 const RTC6226_LOG: Logger = Logger::new("rtc6226");
 
 const ERR_FAILED: &str = "ERR_FAILED";
+const ERR_UNSUPPORTED: &str = "ERR_UNSUPPORTED";
 const ERR_ALREADY_ENABLED: &str = "ERR_ALREADY_ENABLED";
 const ERR_INVALID_ANTENNA: &str = "ERR_UNV_ANT";
 const ERR_CANT_SET_REGION: &str = "ERR_CNS_REG";
@@ -371,6 +374,42 @@ impl QcomCore {
                     return false;
                 }
 
+                // Some RTC6226 kernel revisions overwrite the S_TUNER return value
+                // while writing the two band-limit registers. Verify the range
+                // and audio mode reported back by the driver. This is a state
+                // consistency check, not proof that the RF registers were written.
+                let mut applied = v4l2::V4l2Tuner {
+                    index: 0,
+                    tuner_type: v4l2::V4L2_TUNER_RADIO,
+                    ..v4l2::V4l2Tuner::default()
+                };
+                if let Err(err) = self.v4l2.dev.get_tuner(fd, &mut applied) {
+                    log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 tuner range readback failed, errno={:?} ({err})",
+                        err.raw_os_error()
+                    );
+                    return false;
+                }
+                if applied.rangelow != tuner.rangelow
+                    || applied.rangehigh != tuner.rangehigh
+                    || applied.audmode != tuner.audmode
+                {
+                    log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 reported tuner state mismatch: requested low={} high={} audmode={}, reported low={} high={} audmode={}",
+                        tuner.rangelow,
+                        tuner.rangehigh,
+                        tuner.audmode,
+                        applied.rangelow,
+                        applied.rangehigh,
+                        applied.audmode
+                    );
+                    return false;
+                }
+
                 *self.current_region.lock().unwrap() = region;
                 true
             }
@@ -669,6 +708,35 @@ impl QcomCore {
             return false;
         }
 
+        if self.variant == QcomVariant::Rtc6226 {
+            let Some(fd) = self.v4l2.fd() else {
+                self.v4l2.close_device();
+                return false;
+            };
+            let flags = match self.v4l2.dev.get_fd_flags(fd) {
+                Ok(flags) => flags,
+                Err(err) => {
+                    log_msg!(self.log, "open", "RTC6226 F_GETFL failed: {err}");
+                    self.v4l2.close_device();
+                    return false;
+                }
+            };
+            if let Err(err) = self.v4l2.dev.set_fd_flags(fd, flags & !libc::O_NONBLOCK) {
+                log_msg!(
+                    self.log,
+                    "open",
+                    "RTC6226 requires blocking fd for hardware seek: {err}"
+                );
+                self.v4l2.close_device();
+                return false;
+            }
+            log_msg!(
+                self.log,
+                "open",
+                "RTC6226 fd configured for blocking V4L2 seek/read"
+            );
+        }
+
         self.sys.sleep_us(700_000);
         true
     }
@@ -789,9 +857,15 @@ impl QcomCore {
             return false;
         }
 
-        if !self.receiver_set_antenna(config.antenna) {
+        if self.variant != QcomVariant::Rtc6226 && !self.receiver_set_antenna(config.antenna) {
             log_msg!(self.log, "setup", "failed to change antenna");
             return false;
+        } else if self.variant == QcomVariant::Rtc6226 {
+            log_msg!(
+                self.log,
+                "setup",
+                "RTC6226 driver exposes antenna control as a no-op; skipping"
+            );
         }
 
         if !is_direct {
@@ -942,6 +1016,12 @@ impl QcomCore {
         }
 
         log_msg!(self.log, "rds", "system={}", system as i32);
+
+        if self.variant == QcomVariant::Rtc6226 {
+            // The RTC6226 driver performs PS/RT decoding in-kernel. Its
+            // Qualcomm-compatible group mask/proc/buffer controls are no-ops.
+            return true;
+        }
 
         if system != types::RdsSystem::None {
             // Set RT/PS/AF in both shifted (bits 3..5) and unshifted (bits 0..2)
@@ -1236,7 +1316,15 @@ impl Backend for V4l2QcomBackend {
             return self.core.rollback_enable(e);
         }
 
-        if let Err(e) = self.set_auto_af(config.auto_af) {
+        if self.core.variant == QcomVariant::Rtc6226 && config.auto_af {
+            // The preference may have been persisted on a different tuner. The
+            // RTC6226 driver accepts AF_JUMP as a no-op, so ignore it at startup.
+            log_msg!(
+                self.core.log,
+                "af",
+                "auto AF requested but unsupported by RTC6226; ignoring"
+            );
+        } else if let Err(e) = self.set_auto_af(config.auto_af) {
             return self.core.rollback_enable(e);
         }
 
@@ -1302,7 +1390,6 @@ impl Backend for V4l2QcomBackend {
         }
 
         let step_khz = self.core.storage.lock().unwrap().space_type.step_khz();
-
         let target_khz = if direction >= 0 {
             current_khz.saturating_add(step_khz)
         } else {
@@ -1356,6 +1443,15 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_power_mode(&self, low_power: bool) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            // RTC6226 LP_MODE only gates RDS interrupts; it is not a tuner power mode.
+            return if low_power {
+                Err(ERR_UNSUPPORTED)
+            } else {
+                Ok(())
+            };
+        }
+
         if self.core.command_search_busy() {
             return Err(ERR_FAILED);
         }
@@ -1384,6 +1480,23 @@ impl Backend for V4l2QcomBackend {
         }
     }
 
+    fn set_volume(&self, volume: i32) -> BackendResult {
+        if self.core.variant != QcomVariant::Rtc6226 {
+            // Preserve the existing legacy backend behavior.
+            return Ok(());
+        }
+
+        if !(0..=15).contains(&volume) {
+            return Err(ERR_FAILED);
+        }
+
+        if self.core.v4l2.set_ctrl(v4l2::V4L2_CID_AUDIO_VOLUME, volume) {
+            Ok(())
+        } else {
+            Err(ERR_FAILED)
+        }
+    }
+
     fn set_stereo(&self, enabled: bool) -> BackendResult {
         log_msg!(self.core.log, "audio", "set stereo={}", i32::from(enabled));
 
@@ -1401,6 +1514,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_antenna(&self, antenna: i32) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         log_msg!(self.core.log, "setup", "set antenna={antenna}");
 
         if self.core.receiver_set_antenna(antenna as u8) {
@@ -1537,6 +1654,15 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            // The RTC6226 kernel driver accepts AF_JUMP but implements it as a no-op.
+            return if enabled {
+                Err(ERR_UNSUPPORTED)
+            } else {
+                Ok(())
+            };
+        }
+
         log_msg!(self.core.log, "af", "set auto={}", i32::from(enabled));
 
         if self
@@ -1566,6 +1692,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_notch_filter(&self, mode: i32) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if !(0..=2).contains(&mode) {
             return Err(ERR_FAILED);
         }

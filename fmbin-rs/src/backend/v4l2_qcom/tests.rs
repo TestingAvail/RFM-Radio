@@ -3,6 +3,7 @@ use crate::protocol::state::RecordingEventSink;
 use crate::sys::v4l2::{V4l2Capability, V4l2Device};
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::atomic::AtomicUsize;
 
 struct FakeQcomSysOps {
     mode: types::V4l2BootstrapMode,
@@ -88,6 +89,10 @@ struct FakeV4l2 {
     tuner_rxsubchans: AtomicI32,
     dqbuf_enotty: AtomicBool,
     fail_rds_on: AtomicBool,
+    fd_flags: AtomicI32,
+    max_dqbuf_len: AtomicUsize,
+    tuner_state: Mutex<v4l2::V4l2Tuner>,
+    ignore_set_tuner: AtomicBool,
 }
 
 impl FakeV4l2 {
@@ -101,6 +106,15 @@ impl FakeV4l2 {
             tuner_rxsubchans: AtomicI32::new(v4l2::V4L2_TUNER_SUB_STEREO as i32),
             dqbuf_enotty: AtomicBool::new(false),
             fail_rds_on: AtomicBool::new(false),
+            fd_flags: AtomicI32::new(libc::O_NONBLOCK),
+            max_dqbuf_len: AtomicUsize::new(256),
+            tuner_state: Mutex::new(v4l2::V4l2Tuner {
+                rangelow: khz_to_freq(87_500),
+                rangehigh: khz_to_freq(108_000),
+                audmode: v4l2::V4L2_TUNER_MODE_STEREO,
+                ..v4l2::V4l2Tuner::default()
+            }),
+            ignore_set_tuner: AtomicBool::new(false),
         })
     }
 
@@ -154,14 +168,19 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_tuner(&self, _fd: i32, tuner: &mut v4l2::V4l2Tuner) -> io::Result<()> {
+        let state = *self.tuner_state.lock().unwrap();
+        tuner.rangelow = state.rangelow;
+        tuner.rangehigh = state.rangehigh;
+        tuner.audmode = state.audmode;
         tuner.signal = self.tuner_signal.load(Ordering::SeqCst);
         tuner.rxsubchans = self.tuner_rxsubchans.load(Ordering::SeqCst) as u32;
-        tuner.rangelow = khz_to_freq(87_500);
-        tuner.rangehigh = khz_to_freq(108_000);
         Ok(())
     }
 
-    fn set_tuner(&self, _fd: i32, _tuner: &v4l2::V4l2Tuner) -> io::Result<()> {
+    fn set_tuner(&self, _fd: i32, tuner: &v4l2::V4l2Tuner) -> io::Result<()> {
+        if !self.ignore_set_tuner.load(Ordering::SeqCst) {
+            *self.tuner_state.lock().unwrap() = *tuner;
+        }
         Ok(())
     }
 
@@ -179,6 +198,9 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn dqbuf(&self, _fd: i32, _buf_type: u32, _index: u32, dst: &mut [u8]) -> io::Result<usize> {
+        if dst.len() > self.max_dqbuf_len.load(Ordering::SeqCst) {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
         if self.dqbuf_enotty.load(Ordering::SeqCst) {
             return Err(io::Error::from_raw_os_error(libc::ENOTTY));
         }
@@ -206,9 +228,13 @@ impl V4l2Device for FakeV4l2 {
     fn read_rtc6226_fifo(
         &self,
         _fd: i32,
-        _fifo: v4l2::Rtc6226Fifo,
+        fifo: v4l2::Rtc6226Fifo,
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
+        if fifo == v4l2::Rtc6226Fifo::SearchList {
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
+
         let mut guard = self.events.lock().unwrap();
 
         while guard.0.is_empty() && !guard.1 {
@@ -226,10 +252,11 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_fd_flags(&self, _fd: i32) -> io::Result<i32> {
-        Ok(libc::O_NONBLOCK)
+        Ok(self.fd_flags.load(Ordering::SeqCst))
     }
 
-    fn set_fd_flags(&self, _fd: i32, _flags: i32) -> io::Result<()> {
+    fn set_fd_flags(&self, _fd: i32, flags: i32) -> io::Result<()> {
+        self.fd_flags.store(flags, Ordering::SeqCst);
         Ok(())
     }
 
@@ -349,9 +376,37 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
         stereo: true,
         soft_mute: true,
         antenna: 0,
-        auto_af: false,
+        auto_af: true,
     };
     backend.enable(&cfg).unwrap();
+    assert_eq!(dev.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK, 0);
+    {
+        let written = dev.ctrls_written.lock().unwrap();
+        assert!(
+            written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_ON)
+        );
+        assert!(
+            written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD)
+        );
+        assert!(
+            !written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_AF_JUMP)
+        );
+        assert!(!written.iter().any(|(id, _)| {
+            matches!(
+                *id,
+                qcom_controls::V4L2_CTRL_RDS_GROUP_PROC
+                    | qcom_controls::V4L2_CTRL_RDS_GROUP_MASK
+                    | qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER
+                    | qcom_controls::V4L2_CTRL_PS_ALL
+            )
+        }));
+    }
     backend
         .set_signal_threshold(SignalThreshold::Strong)
         .unwrap();
@@ -385,9 +440,74 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
 }
 
 #[test]
-fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
+fn rtc6226_event_thread_survives_transient_dqbuf_errors() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EAGAIN)));
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EINTR)));
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+    assert!(backend.is_event_thread_started());
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+    dev.push_event(Err(io::Error::from_raw_os_error(libc::EIO)));
+    for _ in 0..100 {
+        if !backend.core.enabled.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    assert!(!backend.core.enabled.load(Ordering::Acquire));
+    assert!(
+        sink.take_lines()
+            .iter()
+            .any(|line| line == r#"{"type":"disabled"}"#)
+    );
+    backend.shutdown();
+    assert!(!backend.is_event_thread_started());
+}
+
+#[test]
+fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     // Closed FFI selector enum rejects invalid / out-of-range indices before reaching libc::read.
-    assert_eq!(v4l2::Rtc6226Fifo::from_index(0), None);
+    assert_eq!(
+        v4l2::Rtc6226Fifo::from_index(0),
+        Some(v4l2::Rtc6226Fifo::SearchList)
+    );
     assert_eq!(v4l2::Rtc6226Fifo::from_index(6), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(257), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(usize::MAX), None);
@@ -395,26 +515,212 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
         v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_EVENTS),
         Some(v4l2::Rtc6226Fifo::Events)
     );
+    assert_eq!(
+        v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_SEARCH_LIST),
+        Some(v4l2::Rtc6226Fifo::SearchList)
+    );
 
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
     backend.init().unwrap();
-    backend
-        .core
-        .rtc6226_read_fallback
-        .store(true, Ordering::SeqCst);
 
+    dev.push_event(Ok(vec![1, 0x00, 0x01]));
     let mut buf = [0u8; 64];
-    let err_zero = backend
+    let bytes = backend
+        .core
+        .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
+        .unwrap();
+    assert_eq!(bytes, 3);
+    assert_eq!(&buf[..bytes], &[1, 0x00, 0x01]);
+
+    dev.dqbuf_enotty.store(true, Ordering::SeqCst);
+    let err_search_list_fallback = backend
         .core
         .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
         .unwrap_err();
-    assert_eq!(err_zero.raw_os_error(), Some(libc::EOPNOTSUPP));
+    assert_eq!(
+        err_search_list_fallback.raw_os_error(),
+        Some(libc::EOPNOTSUPP)
+    );
 
     let err_huge = backend.core.read_buffer(&mut buf, 999).unwrap_err();
     assert_eq!(err_huge.raw_os_error(), Some(libc::EOPNOTSUPP));
+
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_band_setup_rejects_mismatched_driver_reported_state() {
+    let dev = FakeV4l2::new();
+    dev.ignore_set_tuner.store(true, Ordering::SeqCst);
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 80_000,
+        region: StartupRegion::Japan,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    assert_eq!(backend.enable(&cfg), Err(ERR_CANT_SET_REGION));
+    assert!(!backend.is_event_thread_started());
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_volume_uses_standard_v4l2_audio_volume_control() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+    backend.set_volume(0).unwrap();
+    backend.set_volume(15).unwrap();
+    assert_eq!(
+        backend.set_volume(-1),
+        Err(ERR_FAILED),
+        "negative volume must be rejected"
+    );
+    assert_eq!(
+        backend.set_volume(16),
+        Err(ERR_FAILED),
+        "volume above the chip's 0..15 range must be rejected"
+    );
+
+    let writes = dev.ctrls_written.lock().unwrap();
+    let volume_writes: Vec<_> = writes
+        .iter()
+        .filter(|(id, _)| *id == v4l2::V4L2_CID_AUDIO_VOLUME)
+        .map(|(_, value)| *value)
+        .collect();
+    assert_eq!(volume_writes, vec![0, 15]);
+    drop(writes);
+
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_discards_af_list_for_a_different_tuned_station() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+
+    let mut stale_af = Vec::new();
+    stale_af.extend_from_slice(&99_500u32.to_le_bytes()); // AF list belongs to old station
+    stale_af.extend_from_slice(&0x7756u16.to_be_bytes());
+    stale_af.push(1);
+    stale_af.extend_from_slice(&104_300u32.to_le_bytes());
+
+    // The event and the FIFO payload are queued separately. TUNE_SUCC is a
+    // sentinel proving the preceding AF event was fully processed.
+    dev.push_event(Ok(vec![15, 1])); // NEW_AF_LIST, TUNE_SUCC
+    dev.push_event(Ok(stale_af));
+
+    for _ in 0..100 {
+        if sink
+            .lines()
+            .iter()
+            .any(|line| line.contains("\"frequency\""))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    let lines = sink.lines();
+    assert!(lines.iter().any(|line| line.contains("\"frequency\"")));
+    assert!(
+        !lines.iter().any(|line| line.contains("af_khz")),
+        "stale AF list must not be published: {lines:?}"
+    );
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+    dev.push_event(Ok(vec![19, 1])); // NEW_ODA followed by TUNE_SUCC sentinel
+    for _ in 0..100 {
+        if sink
+            .lines()
+            .iter()
+            .any(|line| line.contains("\"frequency\""))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    assert!(
+        sink.lines()
+            .iter()
+            .any(|line| line.contains("\"frequency\""))
+    );
+    assert!(
+        !dev.ctrls_written
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+    );
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+
+    assert_eq!(backend.set_antenna(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_auto_af(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_auto_af(false), Ok(()));
+    assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(false), Ok(()));
+    assert!(dev.ctrls_written.lock().unwrap().is_empty());
 
     backend.shutdown();
 }
