@@ -373,7 +373,7 @@ impl QcomCore {
 
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
     /// kept as a hardware-tested parser in case search-list mode is re-enabled.
-    fn extract_search_station_list(&self) -> Vec<u32> {
+    pub(crate) fn extract_search_station_list(&self) -> Vec<u32> {
         let mut buf = [0u8; 100];
         let mut tuner = V4l2Tuner::default();
         let tuner_ok = self
