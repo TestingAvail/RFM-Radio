@@ -449,10 +449,6 @@ fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     let sys = FakeQcomSysOps::direct(dev.clone());
     let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
     backend.init().unwrap();
-    backend
-        .core
-        .rtc6226_read_fallback
-        .store(true, Ordering::SeqCst);
 
     dev.push_event(Ok(vec![1, 0x00, 0x01]));
     let mut buf = [0u8; 64];
