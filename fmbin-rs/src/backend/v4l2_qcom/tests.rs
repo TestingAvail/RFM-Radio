@@ -91,6 +91,8 @@ struct FakeV4l2 {
     fail_rds_on: AtomicBool,
     fd_flags: AtomicI32,
     max_dqbuf_len: AtomicUsize,
+    tuner_state: Mutex<v4l2::V4l2Tuner>,
+    ignore_set_tuner: AtomicBool,
 }
 
 impl FakeV4l2 {
@@ -106,6 +108,13 @@ impl FakeV4l2 {
             fail_rds_on: AtomicBool::new(false),
             fd_flags: AtomicI32::new(libc::O_NONBLOCK),
             max_dqbuf_len: AtomicUsize::new(256),
+            tuner_state: Mutex::new(v4l2::V4l2Tuner {
+                rangelow: khz_to_freq(87_500),
+                rangehigh: khz_to_freq(108_000),
+                audmode: v4l2::V4L2_TUNER_MODE_STEREO,
+                ..v4l2::V4l2Tuner::default()
+            }),
+            ignore_set_tuner: AtomicBool::new(false),
         })
     }
 
@@ -159,14 +168,19 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_tuner(&self, _fd: i32, tuner: &mut v4l2::V4l2Tuner) -> io::Result<()> {
+        let state = *self.tuner_state.lock().unwrap();
+        tuner.rangelow = state.rangelow;
+        tuner.rangehigh = state.rangehigh;
+        tuner.audmode = state.audmode;
         tuner.signal = self.tuner_signal.load(Ordering::SeqCst);
         tuner.rxsubchans = self.tuner_rxsubchans.load(Ordering::SeqCst) as u32;
-        tuner.rangelow = khz_to_freq(87_500);
-        tuner.rangehigh = khz_to_freq(108_000);
         Ok(())
     }
 
-    fn set_tuner(&self, _fd: i32, _tuner: &v4l2::V4l2Tuner) -> io::Result<()> {
+    fn set_tuner(&self, _fd: i32, tuner: &v4l2::V4l2Tuner) -> io::Result<()> {
+        if !self.ignore_set_tuner.load(Ordering::SeqCst) {
+            *self.tuner_state.lock().unwrap() = *tuner;
+        }
         Ok(())
     }
 
@@ -472,6 +486,30 @@ fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     let err_huge = backend.core.read_buffer(&mut buf, 999).unwrap_err();
     assert_eq!(err_huge.raw_os_error(), Some(libc::EOPNOTSUPP));
 
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_band_setup_rejects_successful_s_tuner_with_mismatched_readback() {
+    let dev = FakeV4l2::new();
+    dev.ignore_set_tuner.store(true, Ordering::SeqCst);
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 80_000,
+        region: StartupRegion::Japan,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    assert_eq!(backend.enable(&cfg), Err(ERR_CANT_SET_REGION));
+    assert!(!backend.is_event_thread_started());
     backend.shutdown();
 }
 
