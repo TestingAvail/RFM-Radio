@@ -500,6 +500,13 @@ impl QcomCore {
                 }
             };
 
+            if bytes == 0 {
+                // Some V4L2 implementations can report an empty dequeue rather
+                // than EAGAIN. Keep the event thread from spinning at 100% CPU.
+                self.sys.sleep_us(1_000);
+                continue;
+            }
+
             let mut stop_loop = false;
 
             for &event_code in &buf[..bytes] {
