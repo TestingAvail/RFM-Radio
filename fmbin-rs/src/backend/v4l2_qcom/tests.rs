@@ -447,7 +447,7 @@ fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
     backend.init().unwrap();
     backend
         .core
