@@ -192,6 +192,10 @@ impl V4l2Device for RealV4l2Device {
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
         let selector = fifo.as_selector();
+        if selector == 0 {
+            // read(2) with count=0 is a no-op; the search-list FIFO is DQBUF-only.
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
         debug_assert!(selector <= dst.len());
         let n = unsafe { libc::read(fd, dst.as_mut_ptr().cast(), selector) };
 
