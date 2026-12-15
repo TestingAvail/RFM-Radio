@@ -644,7 +644,15 @@ impl QcomCore {
                     }
                     TAVARUA_EVT_ERROR => {
                         log_msg!(self.log, "event", "driver error");
-                        self.scan_state.lock().unwrap().reset();
+                        let search_was_active = {
+                            let mut scan = self.scan_state.lock().unwrap();
+                            let was_active = scan.busy();
+                            scan.reset();
+                            was_active
+                        };
+                        if search_was_active {
+                            self.sink.send_native_event("search_failed");
+                        }
                     }
                     TAVARUA_EVT_BELOW_TH => {
                         log_msg!(self.log, "event", "signal below threshold");

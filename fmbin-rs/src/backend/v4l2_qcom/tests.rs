@@ -724,3 +724,65 @@ fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
 
     backend.shutdown();
 }
+
+#[test]
+fn rtc6226_driver_error_terminates_active_search() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+    backend.enable(&cfg).unwrap();
+    assert!(backend.core.scan_state.lock().unwrap().start());
+
+    dev.push_event(Ok(vec![TAVARUA_EVT_ERROR]));
+    for _ in 0..100 {
+        if sink
+            .lines()
+            .iter()
+            .any(|line| line == r#"{"type":"search_failed"}"#)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    assert!(!backend.core.scan_state.lock().unwrap().busy());
+    assert!(
+        sink.lines()
+            .iter()
+            .any(|line| line == r#"{"type":"search_failed"}"#)
+    );
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_dqbuf_uses_bounded_kernel_buffer() {
+    let dev = FakeV4l2::new();
+    dev.max_dqbuf_len.store(128, Ordering::SeqCst);
+    dev.push_event(Ok(vec![0x11, 0x22, 0x33]));
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    let mut buffer = [0u8; 256];
+    let bytes = backend
+        .core
+        .read_buffer(&mut buffer, types::TAVARUA_BUF_PS_RDS)
+        .unwrap();
+
+    assert_eq!(bytes, 3);
+    assert_eq!(&buffer[..bytes], &[0x11, 0x22, 0x33]);
+    backend.shutdown();
+}
