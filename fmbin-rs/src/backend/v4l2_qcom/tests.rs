@@ -605,6 +605,37 @@ fn rtc6226_volume_uses_standard_v4l2_audio_volume_control() {
 }
 
 #[test]
+fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+    dev.push_event(Ok(vec![19])); // NEW_ODA
+    thread::sleep(Duration::from_millis(5));
+
+    assert!(!dev
+        .ctrls_written
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK));
+    backend.shutdown();
+}
+
+#[test]
 fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
