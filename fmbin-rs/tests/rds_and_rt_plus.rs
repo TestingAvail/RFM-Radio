@@ -76,6 +76,60 @@ fn parses_af_and_search_lists() {
 }
 
 #[test]
+fn rejects_truncated_or_oversized_search_station_lists() {
+    assert!(
+        parse_rds_search_list_payload(&[2, 0x00, 20], RdsSearchListKind::RelativeOffsets, 87_500,)
+            .is_none(),
+        "reported entry count must be fully present"
+    );
+
+    assert!(
+        parse_rds_search_list_payload(&[21], RdsSearchListKind::RelativeOffsets, 87_500,).is_none(),
+        "reported count must not exceed the parser limit"
+    );
+
+    assert_eq!(
+        parse_rds_search_list_payload(&[0], RdsSearchListKind::RelativeOffsets, 87_500,)
+            .unwrap()
+            .frequencies_khz,
+        Vec::<i32>::new()
+    );
+}
+
+#[test]
+fn accepts_empty_af_list_for_a_valid_current_station() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&101_100u32.to_le_bytes());
+    payload.extend_from_slice(&0x7756u16.to_be_bytes());
+    payload.push(0);
+
+    let af = parse_rds_af_payload(&payload).unwrap();
+    assert_eq!(af.current_frequency_khz, 101_100);
+    assert!(af.frequencies_khz.is_empty());
+}
+
+#[test]
+fn rejects_af_payloads_with_out_of_range_or_wrapped_frequencies() {
+    let make_payload = |current: u32, af: u32| {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&current.to_le_bytes());
+        payload.extend_from_slice(&0x7756u16.to_be_bytes());
+        payload.push(1);
+        payload.extend_from_slice(&af.to_le_bytes());
+        payload
+    };
+
+    assert!(parse_rds_af_payload(&make_payload(101_100, 88_500)).is_some());
+    assert!(parse_rds_af_payload(&make_payload(76_000, 76_000)).is_some());
+    assert!(parse_rds_af_payload(&make_payload(65_900, 88_500)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(101_100, 65_900)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(0, 88_500)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(101_100, 0)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(101_100, u32::MAX)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(120_000, 88_500)).is_none());
+}
+
+#[test]
 fn decodes_country_ecc_and_v4l2_raw_rds() {
     assert_eq!(decode_rds_country_iso(0xe0, 0x7), Some("RU"));
     assert_eq!(decode_rds_country_iso(0xe0, 0x1), Some("DE"));

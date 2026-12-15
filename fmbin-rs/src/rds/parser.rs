@@ -275,7 +275,7 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
 
     let count = payload[6] as usize;
 
-    if count == 0 || count > MAX_RDS_AF_COUNT {
+    if count > MAX_RDS_AF_COUNT {
         return None;
     }
 
@@ -283,12 +283,23 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
         return None;
     }
 
-    let current_frequency_khz = read_le32(payload, 0)? as i32;
+    // Reject wrapped u32 values and frequencies outside every FM broadcast
+    // profiles currently exposed by this application. Do not publish corrupt
+    // AF entries to the app state.
+    let current_frequency_khz = i32::try_from(read_le32(payload, 0)?).ok()?;
+    if !(76_000..=108_000).contains(&current_frequency_khz) {
+        return None;
+    }
+
     let mut frequencies_khz = Vec::with_capacity(count);
 
     for i in 0..count {
         let offset = AF_METADATA_SIZE + i * AF_ENTRY_SIZE;
-        frequencies_khz.push(read_le32(payload, offset)? as i32);
+        let frequency_khz = i32::try_from(read_le32(payload, offset)?).ok()?;
+        if !(76_000..=108_000).contains(&frequency_khz) {
+            return None;
+        }
+        frequencies_khz.push(frequency_khz);
     }
 
     Some(RdsAfList {
@@ -308,8 +319,12 @@ pub fn parse_rds_search_list_payload(
 
     let reported_count = payload[0] as usize;
     let available = (payload.len() - 1) / SEARCH_ENTRY_SIZE;
-    let count = reported_count.min(MAX_RDS_SEARCH_COUNT).min(available);
 
+    if reported_count > MAX_RDS_SEARCH_COUNT || available < reported_count {
+        return None;
+    }
+
+    let count = reported_count;
     let mut frequencies_khz = Vec::with_capacity(count);
 
     for i in 0..count {
@@ -318,9 +333,9 @@ pub fn parse_rds_search_list_payload(
 
         let freq = match kind {
             RdsSearchListKind::RelativeOffsets => {
-                lower_frequency_khz + raw * RDS_SEARCH_CHANNEL_STEP_KHZ
+                lower_frequency_khz.checked_add(raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?)?
             }
-            RdsSearchListKind::AbsoluteChannels => raw * RDS_SEARCH_CHANNEL_STEP_KHZ,
+            RdsSearchListKind::AbsoluteChannels => raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?,
         };
 
         frequencies_khz.push(freq);

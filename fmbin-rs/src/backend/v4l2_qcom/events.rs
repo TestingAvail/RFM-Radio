@@ -390,7 +390,8 @@ impl QcomCore {
     }
 
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
-    /// kept as a hardware-tested parser in case search-list mode is re-enabled.
+    /// kept for ABI inspection; do not enable search-list mode until the kernel-side
+    /// capacity issue is fixed and the exact device driver is validated.
     pub(crate) fn extract_search_station_list(&self) -> Vec<u32> {
         let mut buf = [0u8; 100];
         let mut tuner = V4l2Tuner::default();
