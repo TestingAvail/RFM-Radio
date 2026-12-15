@@ -669,8 +669,18 @@ impl QcomCore {
                     TAVARUA_EVT_RDS_NOT_AVAIL => log_msg!(self.log, "event", "rds_sync=0"),
                     TAVARUA_EVT_NEW_ODA => {
                         log_msg!(self.log, "event", "oda_available=1");
-                        self.v4l2
-                            .set_ctrl(V4L2_CTRL_RDS_GROUP_MASK, types::V4L2_QCOM_RDS_1A_GROUP_MASK);
+                        if self.variant == QcomVariant::Iris {
+                            self.v4l2.set_ctrl(
+                                V4L2_CTRL_RDS_GROUP_MASK,
+                                types::V4L2_QCOM_RDS_1A_GROUP_MASK,
+                            );
+                        } else {
+                            log_msg!(
+                                self.log,
+                                "event",
+                                "RTC6226 does not implement Qualcomm RDS group filtering"
+                            );
+                        }
                     }
                     TAVARUA_EVT_NEW_RT_PLUS => {
                         log_msg!(self.log, "event", "rt_plus_available=1");
