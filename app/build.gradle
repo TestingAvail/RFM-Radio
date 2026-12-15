@@ -23,7 +23,7 @@ def hasReleaseSigning =
         isNonEmpty(releaseKeyPassword)
 
 android {
-    compileSdk = 37
+    compileSdk = 36
     namespace = "com.vlad805.fmradio"
     ndkVersion = requiredNdkVersion
 
