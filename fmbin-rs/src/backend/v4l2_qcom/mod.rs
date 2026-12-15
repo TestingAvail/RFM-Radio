@@ -1451,7 +1451,7 @@ impl Backend for V4l2QcomBackend {
             return Ok(());
         }
 
-        let target = clamp_frequency_to_region(profile, current_freq);
+        let target = if region == StartupRegion::Oirt {\n            snap_oirt_frequency_khz(current_freq)\n        } else {\n            clamp_frequency_to_region(profile, current_freq)\n        };
 
         if target == current_freq {
             Ok(())
