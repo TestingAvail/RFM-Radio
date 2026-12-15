@@ -416,10 +416,16 @@ impl QcomCore {
             return Vec::new();
         }
 
+        let (kind, base_frequency_khz) = if self.variant == QcomVariant::Rtc6226 {
+            (parser::RdsSearchListKind::RelativeOffsets, lower_limit)
+        } else {
+            (parser::RdsSearchListKind::AbsoluteChannels, 0)
+        };
+
         let Some(stations) = parser::parse_rds_search_list_payload(
             &buf[..bytes],
-            parser::RdsSearchListKind::AbsoluteChannels,
-            0,
+            kind,
+            base_frequency_khz,
         ) else {
             log_msg!(self.log, "search", "parse station list failed");
             return Vec::new();
