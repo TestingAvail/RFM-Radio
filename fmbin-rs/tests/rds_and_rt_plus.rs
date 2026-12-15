@@ -76,6 +76,40 @@ fn parses_af_and_search_lists() {
 }
 
 #[test]
+fn rejects_truncated_or_oversized_search_station_lists() {
+    assert!(
+        parse_rds_search_list_payload(
+            &[2, 0x00, 20],
+            RdsSearchListKind::RelativeOffsets,
+            87_500,
+        )
+        .is_none(),
+        "reported entry count must be fully present"
+    );
+
+    assert!(
+        parse_rds_search_list_payload(
+            &[21],
+            RdsSearchListKind::RelativeOffsets,
+            87_500,
+        )
+        .is_none(),
+        "reported count must not exceed the parser limit"
+    );
+
+    assert_eq!(
+        parse_rds_search_list_payload(
+            &[0],
+            RdsSearchListKind::RelativeOffsets,
+            87_500,
+        )
+        .unwrap()
+        .frequencies_khz,
+        Vec::<i32>::new()
+    );
+}
+
+#[test]
 fn rejects_af_payloads_with_out_of_range_or_wrapped_frequencies() {
     let make_payload = |current: u32, af: u32| {
         let mut payload = Vec::new();
