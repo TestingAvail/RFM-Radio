@@ -174,3 +174,33 @@ calibration, chip register programming, or kernel-side races from this repositor
 - Host tests cover valid values, zero, out-of-range values and u32 overflow/wrap cases.
 - Classification: **static inference + host regression test**. The allowed FM envelope is an
   application-level sanity bound, not a claim that every chip can tune the entire interval.
+
+
+### R6226-012 — Kernel SCAN_FOR_STRONG search-list writer has no visible 20-entry bound check
+
+- The RTC6226 header defines `rtc6226_srch_list_compl` as one count byte plus exactly 20 two-byte
+  relative-frequency entries.
+- The inspected kernel writer uses `index = num_stations_found` and writes
+  `rel_freq[index]`, then increments the count, without a visible `index < 20` check in that
+  function.
+- Risk: if SCAN_FOR_STRONG finds more than 20 stations, the kernel may write beyond the structure.
+  This is a kernel-side memory-safety concern, not fixable in this userspace repository.
+- Current userspace does not enable SCAN_FOR_STRONG as its normal search path. Keep that mode
+  disabled unless the kernel is fixed or the maximum station count is proven bounded elsewhere.
+- The parser now rejects a declared count above 20 and rejects truncated payloads rather than
+  silently returning a partial list.
+- Classification: **driver-source confirmed apparent kernel bounds bug; userspace parser host-test
+  hardened; hardware/kernel validation still required**.
+
+### R6226-013 — AF FIFO payload carries the station frequency it belongs to
+
+- The kernel AF event header contains a little-endian tuned-frequency field, PI, AF count and
+  frequency data. That origin frequency is part of the ABI, not decorative metadata.
+- The previous userspace event handler discarded the origin frequency and published every parsed
+  AF list. A delayed AF FIFO entry could therefore be applied after the tuner had moved to another
+  station.
+- Research-branch change: compare the AF payload's origin frequency with the currently reported
+  tuner frequency and ignore stale lists. Invalid/stale payloads no longer clear the currently
+  published AF list.
+- Host regression test injects an AF list for a different station and confirms it is not published.
+- Classification: **driver-source confirmed + host regression test**.
