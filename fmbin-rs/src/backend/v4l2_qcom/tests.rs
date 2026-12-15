@@ -368,9 +368,21 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
     assert_eq!(dev.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK, 0);
     {
         let written = dev.ctrls_written.lock().unwrap();
-        assert!(written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_ON));
-        assert!(written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD));
-        assert!(!written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_AF_JUMP));
+        assert!(
+            written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_ON)
+        );
+        assert!(
+            written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD)
+        );
+        assert!(
+            !written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_AF_JUMP)
+        );
         assert!(!written.iter().any(|(id, _)| {
             matches!(
                 *id,
@@ -464,14 +476,12 @@ fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     backend.shutdown();
 }
 
-
 #[test]
 fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend =
-        V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
 
     backend.init().unwrap();
 
@@ -513,8 +523,7 @@ fn rtc6226_oirt_refuses_hardware_seek_and_scan_on_the_wrong_raster() {
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend =
-        V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
 
     backend.init().unwrap();
     backend.set_region(StartupRegion::Oirt).unwrap();
