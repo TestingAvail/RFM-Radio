@@ -1505,6 +1505,27 @@ impl Backend for V4l2QcomBackend {
         }
     }
 
+    fn set_volume(&self, volume: i32) -> BackendResult {
+        if self.core.variant != QcomVariant::Rtc6226 {
+            // Preserve the existing legacy backend behavior.
+            return Ok(());
+        }
+
+        if !(0..=15).contains(&volume) {
+            return Err(ERR_FAILED);
+        }
+
+        if self
+            .core
+            .v4l2
+            .set_ctrl(v4l2::V4L2_CID_AUDIO_VOLUME, volume)
+        {
+            Ok(())
+        } else {
+            Err(ERR_FAILED)
+        }
+    }
+
     fn set_stereo(&self, enabled: bool) -> BackendResult {
         log_msg!(self.core.log, "audio", "set stereo={}", i32::from(enabled));
 
