@@ -904,6 +904,59 @@ Disable writes receiver state off and stops `fm_dl`, then returns before the
 hardware disabled event. The event thread closes the descriptor later. This
 asynchronous ownership is important during rollback and process termination.
 
+### Richwave RTC6226 V4L2 variant
+
+The `v4l2_rtc6226` backend uses the shared V4L2 core with RTC6226-specific
+transport and control semantics. It always bypasses the Qualcomm `fm_dl`
+bootstrap and probes readiness with `VIDIOC_G_TUNER`.
+
+The production RTC6226 kernel driver has two important ABI constraints:
+
+- `VIDIOC_S_HW_FREQ_SEEK` explicitly returns `-EWOULDBLOCK` while the file is
+  opened with `O_NONBLOCK`. The backend therefore clears that flag after open.
+  Its event FIFO is intentionally blocking; `SIGUSR1` interrupts the event
+  thread during shutdown.
+- `VIDIOC_DQBUF` rejects lengths greater than `STD_BUF_SIZE` (128 bytes).
+  RTC6226 reads therefore stage DQBUF into 128 bytes even though the shared
+  Qualcomm event parser uses a larger caller buffer. If DQBUF returns
+  `ENOTTY`, the fallback calls the driver's special
+  `read(fd, buf, fifo_index)` ABI; the third argument is a FIFO selector, not
+  a byte count.
+
+The RTC6226 private controls are not interchangeable with their Qualcomm
+namesakes. `RDSON` toggles the chip's RDS enable/interrupt bits and resets
+queued RDS data; `RDS_STD` enables RDS and STC interrupts. The kernel performs
+PS/RT/AF/RT+ processing itself, so the Qualcomm RDS group-mask, group-proc,
+data-buffer, and PS-all controls are no-ops and are skipped. The driver accepts
+`ANTENNA` and `AF_JUMP` but implements neither; `LP_MODE` only gates RDS
+interrupts rather than putting the tuner into a power-saving state. Notch-filter
+control is not implemented. These must not be exposed as working RTC6226
+features.
+
+Stereo status comes from `VIDIOC_G_TUNER.rxsubchans`; that ioctl also queues
+stereo/mono events, which the RTC6226 event handler ignores to avoid publishing
+stale state. The driver's hardware `SEEK` and ordinary `SCAN` modes remain
+available on the hardware channel-spacing grid. `SCAN_FOR_STRONG` publishes
+FIFO 0 as a count byte followed by big-endian 50 kHz offsets relative to the
+configured lower band edge. FIFO 0 is read through DQBUF only: the special
+`read(fd, buf, fifo_index)` ABI cannot address it because `count=0` is a
+zero-length read. OIRT's 30 kHz channel raster is software-only, so hardware
+seek/scan is refused in OIRT rather than silently skipping channels.
+
+The driver's AF-list FIFO is a packed 7-byte header followed by little-endian
+32-bit frequency values; the shared parser follows that layout. The kernel
+filters AF candidates against its hardware spacing grid, so OIRT AF lists can
+be incomplete when the 30 kHz software raster does not align with the selected
+50/100/200 kHz hardware spacing. The driver also exposes the RDS standard
+control as an interrupt-enable operation, not a true RDS/RBDS mode switch.
+
+`VIDIOC_G_TUNER.signal` exposes the raw 8-bit RSSI register. The kernel source
+describes it as a 0..255 strength value in dBµV, while the Android UI's RMSSI
+scale expects signed negative values. The current backend preserves the
+existing signed-byte conversion; absolute calibration and units still need a
+device measurement against a known RF level. Do not silently reinterpret this
+field as dBm or unsigned dBµV without that validation.
+
 ## Shared RDS and JSON Behavior
 
 `rds_parser.cpp` centralizes payload interpretation used by both backends where

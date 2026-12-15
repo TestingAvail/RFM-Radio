@@ -6,6 +6,7 @@ pub enum StartupRegion {
     UnitedStates,
     Japan,
     JapanWide,
+    Oirt,
 }
 
 impl StartupRegion {
@@ -15,6 +16,7 @@ impl StartupRegion {
             "us" => Some(Self::UnitedStates),
             "jp" => Some(Self::Japan),
             "jp_wide" => Some(Self::JapanWide),
+            "oirt" => Some(Self::Oirt),
             _ => None,
         }
     }
@@ -25,6 +27,7 @@ impl StartupRegion {
             Self::UnitedStates => "us",
             Self::Japan => "jp",
             Self::JapanWide => "jp_wide",
+            Self::Oirt => "oirt",
         }
     }
 }
@@ -172,7 +175,7 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
                 }
 
                 let freq = parse_strict_i32(value)
-                    .filter(|&f| (76_000..=108_000).contains(&f))
+                    .filter(|&f| (65_900..=108_000).contains(&f))
                     .ok_or("invalid freq")?;
                 frequency_khz = Some(freq as u32);
             }

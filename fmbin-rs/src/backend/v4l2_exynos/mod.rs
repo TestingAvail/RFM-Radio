@@ -24,6 +24,7 @@ use crate::sys::v4l2::{self, RealV4l2Device, V4l2Device};
 
 const EXYNOS_LOG: Logger = Logger::new("exynos");
 const ERR_FAILED: &str = "ERR_FAILED";
+const ERR_UNSUPPORTED: &str = "ERR_UNSUPPORTED";
 const ERR_CANT_SET_REGION: &str = "ERR_CNS_REG";
 const RDS_POLL_TIMEOUT_MS: i32 = 50;
 const RDS_THREAD_STOP_MAX_ATTEMPTS: usize = 100;
@@ -37,6 +38,7 @@ fn map_region_to_s610_band(region: StartupRegion) -> i32 {
     match region {
         StartupRegion::Japan => controls::S610_BAND_JAPAN,
         StartupRegion::JapanWide => controls::S610_BAND_JAPAN_WIDE,
+        StartupRegion::Oirt => controls::S610_BAND_EU_US,
         StartupRegion::Europe | StartupRegion::UnitedStates => controls::S610_BAND_EU_US,
     }
 }
@@ -979,6 +981,10 @@ impl Backend for V4l2ExynosBackend {
     }
 
     fn enable(&self, config: &StartupConfig) -> BackendResult {
+        if config.region == StartupRegion::Oirt {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         log_msg!(
             self.core.log,
             "enable",
@@ -1326,6 +1332,10 @@ impl Backend for V4l2ExynosBackend {
     }
 
     fn set_region(&self, region: StartupRegion) -> BackendResult {
+        if region == StartupRegion::Oirt {
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if self.core.is_scan_or_seek_active() {
             return Err(ERR_FAILED);
         }

@@ -1,4 +1,4 @@
-use crate::backend::Backend;
+use crate::backend::{Backend, BackendKind};
 use crate::protocol::state::Response;
 use crate::radio::config::{
     SignalThreshold, StartupRegion, parse_spacing_khz, parse_startup_config,
@@ -56,6 +56,10 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
             let Some(backend) = host.backend() else {
                 return Response::err(ERR_UNSUPPORTED);
             };
+
+            if config.region == StartupRegion::Oirt && backend.kind() != BackendKind::V4l2Rtc6226 {
+                return Response::err(ERR_UNSUPPORTED);
+            }
 
             map_backend_result(backend.enable(&config))
         }
@@ -155,6 +159,10 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
             let Some(backend) = host.backend() else {
                 return Response::err(ERR_UNSUPPORTED);
             };
+
+            if region == StartupRegion::Oirt && backend.kind() != BackendKind::V4l2Rtc6226 {
+                return Response::err(ERR_UNSUPPORTED);
+            }
 
             map_backend_result(backend.set_region(region))
         }

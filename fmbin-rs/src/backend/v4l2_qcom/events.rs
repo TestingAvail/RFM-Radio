@@ -14,6 +14,8 @@ use crate::sys::signal;
 use crate::sys::v4l2::{Rtc6226Fifo, V4L2_BUF_TYPE_PRIVATE, V4l2Tuner};
 
 const V4L2_BUFFER_SIZE: usize = 256;
+// The RTC6226 kernel driver's DQBUF and read paths are capped at STD_BUF_SIZE (128 bytes).
+const RTC6226_BUFFER_SIZE: usize = 128;
 
 const TAVARUA_EVT_RADIO_READY: u8 = 0;
 const TAVARUA_EVT_TUNE_SUCC: u8 = 1;
@@ -109,8 +111,15 @@ impl QcomCore {
         };
 
         if !self.rtc6226_read_fallback.load(Ordering::Acquire) {
-            match self.read_buffer_dqbuf(buf, index) {
-                Ok(bytes) => return Ok(bytes),
+            let mut dqbuf_staging = [0u8; RTC6226_BUFFER_SIZE];
+            match self.read_buffer_dqbuf(&mut dqbuf_staging, index) {
+                Ok(bytes) => {
+                    if bytes > buf.len() {
+                        return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+                    }
+                    buf[..bytes].copy_from_slice(&dqbuf_staging[..bytes]);
+                    return Ok(bytes);
+                }
                 Err(err) if err.raw_os_error() == Some(libc::ENOTTY) => {
                     self.rtc6226_read_fallback.store(true, Ordering::Release);
                     log_msg!(
@@ -121,6 +130,11 @@ impl QcomCore {
                 }
                 Err(err) => return Err(err),
             }
+        }
+
+        if fifo == Rtc6226Fifo::SearchList {
+            // read(2) with count=0 is a no-op; FIFO 0 is available through DQBUF only.
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
         }
 
         let mut staging = [0u8; V4L2_BUFFER_SIZE];
@@ -147,10 +161,11 @@ impl QcomCore {
                 Ok(bytes)
             }
             Err(err) => {
-                #[allow(unreachable_patterns)]
                 if matches!(
                     err.raw_os_error(),
-                    Some(libc::EAGAIN | libc::EWOULDBLOCK | libc::EINTR)
+                    Some(code) if code == libc::EAGAIN
+                        || code == libc::EWOULDBLOCK
+                        || code == libc::EINTR
                 ) {
                     return Ok(0);
                 }
@@ -363,7 +378,7 @@ impl QcomCore {
 
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
     /// kept as a hardware-tested parser in case search-list mode is re-enabled.
-    fn extract_search_station_list(&self) -> Vec<u32> {
+    pub(crate) fn extract_search_station_list(&self) -> Vec<u32> {
         let mut buf = [0u8; 100];
         let mut tuner = V4l2Tuner::default();
         let tuner_ok = self
@@ -406,11 +421,18 @@ impl QcomCore {
             return Vec::new();
         }
 
-        let Some(stations) = parser::parse_rds_search_list_payload(
-            &buf[..bytes],
-            parser::RdsSearchListKind::AbsoluteChannels,
-            0,
-        ) else {
+        let (kind, base_frequency_khz) = if self.variant == QcomVariant::Rtc6226 {
+            (
+                parser::RdsSearchListKind::RelativeOffsets,
+                lower_limit as i32,
+            )
+        } else {
+            (parser::RdsSearchListKind::AbsoluteChannels, 0)
+        };
+
+        let Some(stations) =
+            parser::parse_rds_search_list_payload(&buf[..bytes], kind, base_frequency_khz)
+        else {
             log_msg!(self.log, "search", "parse station list failed");
             return Vec::new();
         };

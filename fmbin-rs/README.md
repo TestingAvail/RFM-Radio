@@ -22,7 +22,7 @@ A single binary auto-detects and supports four hardware backends at runtime
 | Token | Hardware | Transport |
 | --- | --- | --- |
 | `v4l2_qcom` | Qualcomm Iris / Tavarua (`radio-iris`, `radio-tavarua`) | `/dev/radio0` V4L2 ioctls + `VIDIOC_DQBUF` |
-| `v4l2_rtc6226` | Richwave RTC6226 (e.g. Sony Xperia 5 IV) | `/dev/radio0` V4L2 ioctls + FIFO `read()` fallback |
+| `v4l2_rtc6226` | Richwave RTC6226 (e.g. Sony Xperia 5 IV) | `/dev/radio0` V4L2 ioctls + 128-byte `VIDIOC_DQBUF` / FIFO `read()` fallback |
 | `v4l2_exynos` | Samsung Exynos S610 (`s610-radio`) | `/dev/radio0` V4L2 ioctls + raw 3-byte RDS decoder |
 | `hci_qcom` | Qualcomm Cherokee / Helium (`libfm-hci.so`) | Direct `dlopen("libfm-hci.so")` FM HCI transport |
 
@@ -53,7 +53,7 @@ fmbin-rs/
 ### Supported Commands
 
 - `init`
-- `enable freq=<khz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>`
+- `enable freq=<khz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>`
 - `disable`
 - `shutdown` / `exit`
 - `setfreq <khz>`
@@ -67,12 +67,24 @@ fmbin-rs/
 - `set_volume <0..15>`
 - `set_force_use <usage> <config>`
 - `set_antenna <value>`
-- `set_region <eu|us|jp|jp_wide>`
+- `set_region <eu|us|jp|jp_wide|oirt>`
 - `set_spacing <50|100|200>`
 - `searchhw`
 - `search_cancel`
 - `auto_af <0|1>`
 - `slimbus <0|1>`
+
+### OIRT / Soviet FM band
+
+The RTC6226 backend supports 65.900–74.000 MHz with a software channel
+raster of 30 kHz anchored at 65.900 MHz and 50 µs de-emphasis. The hardware channel-spacing control
+remains one of the chip-supported 50/100/200 kHz values; it is not the OIRT
+channel raster. Manual tuning and adjacent-channel stepping use the OIRT
+raster. RDS remains enabled because the RTC6226 driver supports RDS
+independently of the selected frequency band. Hardware SEEK/SCAN do not
+traverse the 30 kHz raster, so OIRT seek and scan are currently rejected rather
+than returning incomplete results. Software OIRT SEEK/SCAN remains a known
+follow-up.
 
 ## Prerequisites
 

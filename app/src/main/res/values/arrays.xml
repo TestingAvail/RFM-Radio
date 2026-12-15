@@ -6,24 +6,32 @@
         <item>Japan Wide (76-108 MHz, 50µs)</item>
         <item>United States (87.5-108.0 MHz, 75µs)</item>
     </string-array>
-
     <string-array name="pref_tuner_region_values" translatable="false">
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
+        <item>1</item><item>2</item><item>3</item><item>4</item>
     </string-array>
-
     <string-array name="pref_tuner_region_entries_narrow_japan" translatable="false">
         <item>Europe (87.5-108.0 MHz, 50µs)</item>
         <item>Japan Standard (76-90 MHz, 50µs)</item>
         <item>United States (87.5-108.0 MHz, 75µs)</item>
     </string-array>
-
     <string-array name="pref_tuner_region_values_narrow_japan" translatable="false">
+        <item>1</item><item>2</item><item>4</item>
+    </string-array>
+
+    <string-array name="pref_tuner_region_entries_oirt" translatable="false">
+        <item>Europe (87.5-108.0 MHz, 50µs)</item>
+        <item>Japan Standard (76-95 MHz, 50µs)</item>
+        <item>Japan Wide (76-108 MHz, 50µs)</item>
+        <item>United States (87.5-108.0 MHz, 75µs)</item>
+        <item>OIRT / Soviet (65.9-74.0 MHz, 75µs, 30 kHz)</item>
+    </string-array>
+
+    <string-array name="pref_tuner_region_values_oirt" translatable="false">
         <item>1</item>
         <item>2</item>
+        <item>3</item>
         <item>4</item>
+        <item>5</item>
     </string-array>
 
     <string-array name="pref_tuner_spacing_entries" translatable="false">

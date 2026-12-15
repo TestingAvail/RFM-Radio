@@ -3,6 +3,7 @@ use crate::protocol::state::RecordingEventSink;
 use crate::sys::v4l2::{V4l2Capability, V4l2Device};
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::atomic::AtomicUsize;
 
 struct FakeQcomSysOps {
     mode: types::V4l2BootstrapMode,
@@ -88,6 +89,8 @@ struct FakeV4l2 {
     tuner_rxsubchans: AtomicI32,
     dqbuf_enotty: AtomicBool,
     fail_rds_on: AtomicBool,
+    fd_flags: AtomicI32,
+    max_dqbuf_len: AtomicUsize,
 }
 
 impl FakeV4l2 {
@@ -101,6 +104,8 @@ impl FakeV4l2 {
             tuner_rxsubchans: AtomicI32::new(v4l2::V4L2_TUNER_SUB_STEREO as i32),
             dqbuf_enotty: AtomicBool::new(false),
             fail_rds_on: AtomicBool::new(false),
+            fd_flags: AtomicI32::new(libc::O_NONBLOCK),
+            max_dqbuf_len: AtomicUsize::new(256),
         })
     }
 
@@ -179,6 +184,9 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn dqbuf(&self, _fd: i32, _buf_type: u32, _index: u32, dst: &mut [u8]) -> io::Result<usize> {
+        if dst.len() > self.max_dqbuf_len.load(Ordering::SeqCst) {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
         if self.dqbuf_enotty.load(Ordering::SeqCst) {
             return Err(io::Error::from_raw_os_error(libc::ENOTTY));
         }
@@ -206,9 +214,13 @@ impl V4l2Device for FakeV4l2 {
     fn read_rtc6226_fifo(
         &self,
         _fd: i32,
-        _fifo: v4l2::Rtc6226Fifo,
+        fifo: v4l2::Rtc6226Fifo,
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
+        if fifo == v4l2::Rtc6226Fifo::SearchList {
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
+
         let mut guard = self.events.lock().unwrap();
 
         while guard.0.is_empty() && !guard.1 {
@@ -226,10 +238,11 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_fd_flags(&self, _fd: i32) -> io::Result<i32> {
-        Ok(libc::O_NONBLOCK)
+        Ok(self.fd_flags.load(Ordering::SeqCst))
     }
 
-    fn set_fd_flags(&self, _fd: i32, _flags: i32) -> io::Result<()> {
+    fn set_fd_flags(&self, _fd: i32, flags: i32) -> io::Result<()> {
+        self.fd_flags.store(flags, Ordering::SeqCst);
         Ok(())
     }
 
@@ -349,9 +362,37 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
         stereo: true,
         soft_mute: true,
         antenna: 0,
-        auto_af: false,
+        auto_af: true,
     };
     backend.enable(&cfg).unwrap();
+    assert_eq!(dev.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK, 0);
+    {
+        let written = dev.ctrls_written.lock().unwrap();
+        assert!(
+            written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_ON)
+        );
+        assert!(
+            written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD)
+        );
+        assert!(
+            !written
+                .iter()
+                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_AF_JUMP)
+        );
+        assert!(!written.iter().any(|(id, _)| {
+            matches!(
+                *id,
+                qcom_controls::V4L2_CTRL_RDS_GROUP_PROC
+                    | qcom_controls::V4L2_CTRL_RDS_GROUP_MASK
+                    | qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER
+                    | qcom_controls::V4L2_CTRL_PS_ALL
+            )
+        }));
+    }
     backend
         .set_signal_threshold(SignalThreshold::Strong)
         .unwrap();
@@ -385,9 +426,12 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
 }
 
 #[test]
-fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
+fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     // Closed FFI selector enum rejects invalid / out-of-range indices before reaching libc::read.
-    assert_eq!(v4l2::Rtc6226Fifo::from_index(0), None);
+    assert_eq!(
+        v4l2::Rtc6226Fifo::from_index(0),
+        Some(v4l2::Rtc6226Fifo::SearchList)
+    );
     assert_eq!(v4l2::Rtc6226Fifo::from_index(6), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(257), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(usize::MAX), None);
@@ -395,26 +439,132 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
         v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_EVENTS),
         Some(v4l2::Rtc6226Fifo::Events)
     );
+    assert_eq!(
+        v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_SEARCH_LIST),
+        Some(v4l2::Rtc6226Fifo::SearchList)
+    );
 
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
     backend.init().unwrap();
-    backend
-        .core
-        .rtc6226_read_fallback
-        .store(true, Ordering::SeqCst);
 
+    dev.push_event(Ok(vec![1, 0x00, 0x01]));
     let mut buf = [0u8; 64];
-    let err_zero = backend
+    let bytes = backend
+        .core
+        .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
+        .unwrap();
+    assert_eq!(bytes, 3);
+    assert_eq!(&buf[..bytes], &[1, 0x00, 0x01]);
+
+    dev.dqbuf_enotty.store(true, Ordering::SeqCst);
+    let err_search_list_fallback = backend
         .core
         .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
         .unwrap_err();
-    assert_eq!(err_zero.raw_os_error(), Some(libc::EOPNOTSUPP));
+    assert_eq!(
+        err_search_list_fallback.raw_os_error(),
+        Some(libc::EOPNOTSUPP)
+    );
 
     let err_huge = backend.core.read_buffer(&mut buf, 999).unwrap_err();
     assert_eq!(err_huge.raw_os_error(), Some(libc::EOPNOTSUPP));
 
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+
+    assert_eq!(backend.set_antenna(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_auto_af(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_auto_af(false), Ok(()));
+    assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(false), Ok(()));
+    assert!(dev.ctrls_written.lock().unwrap().is_empty());
+
+    backend.shutdown();
+}
+
+#[test]
+fn oirt_region_is_restricted_to_the_rtc6226_variant() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let iris = V4l2QcomBackend::with_deps(QcomVariant::Iris, dev, sink, sys);
+
+    let config = StartupConfig {
+        frequency_khz: 65_900,
+        region: StartupRegion::Oirt,
+        spacing_khz: 30,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    assert_eq!(iris.enable(&config), Err(ERR_UNSUPPORTED));
+    assert_eq!(iris.set_region(StartupRegion::Oirt), Err(ERR_UNSUPPORTED));
+}
+
+#[test]
+fn rtc6226_oirt_refuses_hardware_seek_and_scan_on_the_wrong_raster() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    backend.set_region(StartupRegion::Oirt).unwrap();
+
+    assert_eq!(backend.seek(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.search(), Err(ERR_UNSUPPORTED));
+
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_dqbuf_respects_kernel_std_buffer_size_limit() {
+    let dev = FakeV4l2::new();
+    dev.max_dqbuf_len.store(128, Ordering::SeqCst);
+    dev.push_event(Ok(vec![0x11, 0x22, 0x33]));
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    let mut buffer = [0u8; 256];
+    let bytes = backend
+        .core
+        .read_buffer(&mut buffer, types::TAVARUA_BUF_PS_RDS)
+        .unwrap();
+
+    assert_eq!(bytes, 3);
+    assert_eq!(&buffer[..bytes], &[0x11, 0x22, 0x33]);
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_search_list_uses_big_endian_50khz_offsets_from_band_lower_edge() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![2, 0x00, 0x01, 0x00, 0x02]));
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    assert_eq!(
+        backend.core.extract_search_station_list(),
+        vec![87_550, 87_600]
+    );
     backend.shutdown();
 }
