@@ -1,0 +1,75 @@
+name: Xperia 5 IV test build
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - '.github/workflows/xperia-test-build.yml'
+      - 'app/**'
+      - 'fmbin-rs/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'rust-toolchain.toml'
+      - '.gitmodules'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (including native dependencies)
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: armv7-linux-androideabi,aarch64-linux-android
+          components: clippy
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0" "cmake;3.22.1" "ndk;29.0.14033849"
+
+      - name: Build debug APK and run unit tests
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: RFM-Radio-Xperia5-IV-dev-debug
+          path: app/build/outputs/apk/universal/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: RFM-Radio-unit-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
