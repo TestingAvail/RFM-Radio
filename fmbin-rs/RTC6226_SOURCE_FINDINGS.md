@@ -204,3 +204,12 @@ calibration, chip register programming, or kernel-side races from this repositor
   published AF list.
 - Host regression test injects an AF list for a different station and confirms it is not published.
 - Classification: **driver-source confirmed + host regression test**.
+
+
+#### AF empty-list semantics clarification
+
+- The RTC6226 kernel can emit an AF event with `af_size == 0` when a newly decoded AF set contains
+  no valid entries but differs from the previous list.
+- The parser now accepts a 7-byte AF header with a valid current frequency and count zero as a valid
+  empty list. This clears the old AF list. Malformed or stale events are ignored and do not clear it.
+- A host parser test covers the valid empty-list case.
