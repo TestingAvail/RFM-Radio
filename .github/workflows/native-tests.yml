@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - rtc6226-ci-check
 
 permissions:
   contents: read
