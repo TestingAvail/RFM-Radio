@@ -361,6 +361,20 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
     };
     backend.enable(&cfg).unwrap();
     assert_eq!(dev.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK, 0);
+    {
+        let written = dev.ctrls_written.lock().unwrap();
+        assert!(written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_ON));
+        assert!(written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD));
+        assert!(!written.iter().any(|(id, _)| {
+            matches!(
+                *id,
+                qcom_controls::V4L2_CTRL_RDS_GROUP_PROC
+                    | qcom_controls::V4L2_CTRL_RDS_GROUP_MASK
+                    | qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER
+                    | qcom_controls::V4L2_CTRL_PS_ALL
+            )
+        }));
+    }
     backend
         .set_signal_threshold(SignalThreshold::Strong)
         .unwrap();
