@@ -316,3 +316,49 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
         _ => Response::err(ERR_UNKNOWN),
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoBackend;
+
+    impl CommandHost for NoBackend {
+        fn backend(&self) -> Option<&dyn Backend> {
+            None
+        }
+
+        fn shutdown_backend(&self) {}
+    }
+
+    #[test]
+    fn malformed_numeric_commands_are_rejected_instead_of_defaulted() {
+        let host = NoBackend;
+        for command in [
+            "setfreq nope",
+            "jump nope",
+            "seekhw 0",
+            "set_stereo 2",
+            "set_antenna nope",
+            "auto_af nope",
+            "slimbus nope",
+            "set_volume nope",
+            "set_force_use 1 nope",
+            "power_mode medium",
+        ] {
+            let response = route_command(command, &host);
+            assert!(
+                !response.ok && response.data == ERR_INVALID_CONFIG,
+                "command={command:?}, response={response:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_numeric_command_reaches_backend_lookup() {
+        let host = NoBackend;
+        let response = route_command("set_volume 15", &host);
+        assert_eq!(response, Response::err(ERR_UNSUPPORTED));
+    }
+}
