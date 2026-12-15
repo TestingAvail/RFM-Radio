@@ -141,3 +141,28 @@ jobs:
 
       - name: Build debug APK and run Android unit tests
         run: bash ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest
+
+  protocol-integration:
+    name: Host protocol integration tests (stubbed ADB/fmbin)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-tests/package-lock.json
+
+      - name: Install test dependencies
+        working-directory: integration-tests
+        run: npm ci
+
+      - name: Run host integration tests
+        working-directory: integration-tests
+        run: npm test
