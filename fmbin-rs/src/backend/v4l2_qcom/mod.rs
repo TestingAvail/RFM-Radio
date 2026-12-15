@@ -375,8 +375,9 @@ impl QcomCore {
                 }
 
                 // Some RTC6226 kernel revisions overwrite the S_TUNER return value
-                // while writing the two band-limit registers. Verify the applied
-                // range and audio mode instead of trusting ioctl success alone.
+                // while writing the two band-limit registers. Verify the range
+                // and audio mode reported back by the driver. This is a state
+                // consistency check, not proof that the RF registers were written.
                 let mut applied = v4l2::V4l2Tuner {
                     index: 0,
                     tuner_type: v4l2::V4L2_TUNER_RADIO,
@@ -398,7 +399,7 @@ impl QcomCore {
                     log_msg!(
                         self.log,
                         "v4l2",
-                        "RTC6226 tuner readback mismatch: requested low={} high={} audmode={}, applied low={} high={} audmode={}",
+                        "RTC6226 reported tuner state mismatch: requested low={} high={} audmode={}, reported low={} high={} audmode={}",
                         tuner.rangelow,
                         tuner.rangehigh,
                         tuner.audmode,
