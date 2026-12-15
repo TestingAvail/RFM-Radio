@@ -683,7 +683,7 @@ fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
         if sink
             .lines()
             .iter()
-            .any(|line| line.contains("frequency_khz"))
+            .any(|line| line.contains("\"frequency\""))
         {
             break;
         }
@@ -693,7 +693,7 @@ fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
     assert!(
         sink.lines()
             .iter()
-            .any(|line| line.contains("frequency_khz"))
+            .any(|line| line.contains("\"frequency\""))
     );
     assert!(
         !dev.ctrls_written
