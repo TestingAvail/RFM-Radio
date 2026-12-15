@@ -651,11 +651,7 @@ fn rtc6226_discards_af_list_for_a_different_tuned_station() {
     }
 
     let lines = sink.lines();
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("frequency_khz"))
-    );
+    assert!(lines.iter().any(|line| line.contains("frequency_khz")));
     assert!(
         !lines.iter().any(|line| line.contains("af_khz")),
         "stale AF list must not be published: {lines:?}"
