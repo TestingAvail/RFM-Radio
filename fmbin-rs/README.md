@@ -22,7 +22,7 @@ A single binary auto-detects and supports four hardware backends at runtime
 | Token | Hardware | Transport |
 | --- | --- | --- |
 | `v4l2_qcom` | Qualcomm Iris / Tavarua (`radio-iris`, `radio-tavarua`) | `/dev/radio0` V4L2 ioctls + `VIDIOC_DQBUF` |
-| `v4l2_rtc6226` | Richwave RTC6226 (e.g. Sony Xperia 5 IV) | `/dev/radio0` V4L2 ioctls + FIFO `read()` fallback |
+| `v4l2_rtc6226` | Richwave RTC6226 (e.g. Sony Xperia 5 IV) | `/dev/radio0` V4L2 ioctls + 128-byte `VIDIOC_DQBUF` / FIFO `read()` fallback |
 | `v4l2_exynos` | Samsung Exynos S610 (`s610-radio`) | `/dev/radio0` V4L2 ioctls + raw 3-byte RDS decoder |
 | `hci_qcom` | Qualcomm Cherokee / Helium (`libfm-hci.so`) | Direct `dlopen("libfm-hci.so")` FM HCI transport |
 
@@ -77,7 +77,7 @@ fmbin-rs/
 ### OIRT / Soviet FM band
 
 The RTC6226 backend supports 65.900–74.000 MHz with a software channel
-raster of 30 kHz anchored at 65.900 MHz. The hardware channel-spacing control
+raster of 30 kHz anchored at 65.900 MHz and 50 µs de-emphasis. The hardware channel-spacing control
 remains one of the chip-supported 50/100/200 kHz values; it is not the OIRT
 channel raster. Manual tuning and adjacent-channel stepping use the OIRT
 raster. RDS remains enabled because the RTC6226 driver supports RDS
