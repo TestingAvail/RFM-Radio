@@ -936,9 +936,26 @@ features.
 Stereo status comes from `VIDIOC_G_TUNER.rxsubchans`; that ioctl also queues
 stereo/mono events, which the RTC6226 event handler ignores to avoid publishing
 stale state. The driver's hardware `SEEK` and ordinary `SCAN` modes remain
-available on the hardware channel-spacing grid. OIRT's 30 kHz channel raster is
-software-only, so hardware seek/scan is refused in OIRT rather than silently
-skipping channels.
+available on the hardware channel-spacing grid. `SCAN_FOR_STRONG` publishes
+FIFO 0 as a count byte followed by big-endian 50 kHz offsets relative to the
+configured lower band edge. FIFO 0 is read through DQBUF only: the special
+`read(fd, buf, fifo_index)` ABI cannot address it because `count=0` is a
+zero-length read. OIRT's 30 kHz channel raster is software-only, so hardware
+seek/scan is refused in OIRT rather than silently skipping channels.
+
+The driver's AF-list FIFO is a packed 7-byte header followed by little-endian
+32-bit frequency values; the shared parser follows that layout. The kernel
+filters AF candidates against its hardware spacing grid, so OIRT AF lists can
+be incomplete when the 30 kHz software raster does not align with the selected
+50/100/200 kHz hardware spacing. The driver also exposes the RDS standard
+control as an interrupt-enable operation, not a true RDS/RBDS mode switch.
+
+`VIDIOC_G_TUNER.signal` exposes the raw 8-bit RSSI register. The kernel source
+describes it as a 0..255 strength value in dBµV, while the Android UI's RMSSI
+scale expects signed negative values. The current backend preserves the
+existing signed-byte conversion; absolute calibration and units still need a
+device measurement against a known RF level. Do not silently reinterpret this
+field as dBm or unsigned dBµV without that validation.
 
 ## Shared RDS and JSON Behavior
 
