@@ -1516,11 +1516,7 @@ impl Backend for V4l2QcomBackend {
             return Err(ERR_FAILED);
         }
 
-        if self
-            .core
-            .v4l2
-            .set_ctrl(v4l2::V4L2_CID_AUDIO_VOLUME, volume)
-        {
+        if self.core.v4l2.set_ctrl(v4l2::V4L2_CID_AUDIO_VOLUME, volume) {
             Ok(())
         } else {
             Err(ERR_FAILED)
