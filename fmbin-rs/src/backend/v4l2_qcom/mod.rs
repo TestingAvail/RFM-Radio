@@ -672,6 +672,27 @@ impl QcomCore {
             return false;
         }
 
+        if self.variant == QcomVariant::Rtc6226 {
+            let Some(fd) = self.v4l2.fd() else {
+                self.v4l2.close_device();
+                return false;
+            };
+            let flags = match self.v4l2.dev.get_fd_flags(fd) {
+                Ok(flags) => flags,
+                Err(err) => {
+                    log_msg!(self.log, "open", "RTC6226 F_GETFL failed: {err}");
+                    self.v4l2.close_device();
+                    return false;
+                }
+            };
+            if let Err(err) = self.v4l2.dev.set_fd_flags(fd, flags & !libc::O_NONBLOCK) {
+                log_msg!(self.log, "open", "RTC6226 requires blocking fd for hardware seek: {err}");
+                self.v4l2.close_device();
+                return false;
+            }
+            log_msg!(self.log, "open", "RTC6226 fd configured for blocking V4L2 seek/read");
+        }
+
         self.sys.sleep_us(700_000);
         true
     }
@@ -792,9 +813,11 @@ impl QcomCore {
             return false;
         }
 
-        if !self.receiver_set_antenna(config.antenna) {
+        if self.variant != QcomVariant::Rtc6226 && !self.receiver_set_antenna(config.antenna) {
             log_msg!(self.log, "setup", "failed to change antenna");
             return false;
+        } else if self.variant == QcomVariant::Rtc6226 {
+            log_msg!(self.log, "setup", "RTC6226 driver exposes antenna control as a no-op; skipping");
         }
 
         if !is_direct {
@@ -1386,6 +1409,11 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_power_mode(&self, low_power: bool) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            // RTC6226 LP_MODE only gates RDS interrupts; it is not a tuner power mode.
+            return Err(ERR_UNSUPPORTED);
+        }
+
         if self.core.command_search_busy() {
             return Err(ERR_FAILED);
         }
@@ -1586,7 +1614,8 @@ impl Backend for V4l2QcomBackend {
 
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
         if self.core.variant == QcomVariant::Rtc6226 {
-            return Err(ERR_UNSUPPORTED);
+            // The RTC6226 kernel driver accepts AF_JUMP but implements it as a no-op.
+            return if enabled { Err(ERR_UNSUPPORTED) } else { Ok(()) };
         }
 
         log_msg!(self.core.log, "af", "set auto={}", i32::from(enabled));
