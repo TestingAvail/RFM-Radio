@@ -121,3 +121,56 @@ calibration, chip register programming, or kernel-side races from this repositor
   values outside 0..15. Legacy Iris behavior is deliberately unchanged.
 - Host regression test records writes for 0 and 15 and verifies -1 and 16 are rejected.
 - Classification: **driver-source confirmed + host-test added; CI result pending**.
+
+
+### R6226-008 — Transient event FIFO errors could permanently stop the reader
+
+- The RTC6226 driver waits interruptibly for data in the event FIFO and returns `-EINTR` when
+  interrupted. Other kernel revisions or transport paths may also surface `EAGAIN` /
+  `EWOULDBLOCK`.
+- The old event loop treated every read error as terminal, even when the backend was still enabled.
+  A transient signal could therefore stop all future event, tune, stereo and RDS notifications.
+- Research-branch change: retry transient `EINTR`, `EAGAIN`, and `EWOULDBLOCK` while the thread is
+  meant to run, with a short bounded sleep to avoid a hot loop. Fatal FIFO errors now reset scan
+  state, mark the backend disabled, clear the direct-init marker, and notify the app.
+- A zero-length dequeue also yields briefly rather than spinning.
+- Host regression tests inject transient errors before RADIO_READY and inject a fatal EIO after
+  startup.
+- Classification: **host-test verified when CI completes; driver-source confirmed interruptible
+  wait behavior**.
+
+### R6226-009 — ODA event attempted a Qualcomm-only control on RTC6226
+
+- The shared event dispatcher previously sent `V4L2_CTRL_RDS_GROUP_MASK` after NEW_ODA for both
+  Iris and RTC6226.
+- The inspected RTC6226 kernel implementation treats Qualcomm RDS group filtering controls as
+  no-ops / unsupported functionality.
+- Research-branch change: retain the control for Iris only; RTC6226 logs that group filtering is not
+  implemented.
+- Host regression test injects NEW_ODA followed by a TUNE_SUCC sentinel and asserts that no
+  Qualcomm group-mask control was sent.
+- Classification: **driver-source confirmed + host regression test**.
+
+### R6226-010 — Malformed numeric commands silently became valid defaults
+
+- The command router's integer helper previously substituted fallback values on parse failure.
+  Examples included malformed frequency becoming zero, malformed direction becoming forward,
+  malformed stereo/AF flags becoming false, and malformed volume becoming the maximum.
+- This could make an invalid IPC request mutate tuner state while returning a normal backend result.
+- Research-branch change: numeric arguments now fail with `ERR_IVD_CFG` when they cannot be parsed;
+  boolean arguments accept only 0 or 1; seek/jump directions accept only -1 or 1; power mode accepts
+  only `low` or `high`.
+- Host router tests cover malformed values and verify valid numeric input still reaches backend
+  lookup. Valid command syntax is unchanged.
+- Classification: **host-test verified when CI completes**.
+
+### R6226-011 — RDS AF payload accepted impossible frequencies
+
+- The AF parser previously cast little-endian u32 values directly to i32, allowing large malformed
+  values to wrap negative and out-of-band values to be published in radio state.
+- Research-branch change: reject current and AF frequencies outside 65,000..108,000 kHz and reject
+  u32 values that cannot be represented as i32. The accepted range spans all application FM
+  profiles, including the experimental OIRT profile.
+- Host tests cover valid values, zero, out-of-range values and u32 overflow/wrap cases.
+- Classification: **static inference + host regression test**. The allowed FM envelope is an
+  application-level sanity bound, not a claim that every chip can tune the entire interval.
