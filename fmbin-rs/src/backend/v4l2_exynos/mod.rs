@@ -37,6 +37,7 @@ fn map_region_to_s610_band(region: StartupRegion) -> i32 {
     match region {
         StartupRegion::Japan => controls::S610_BAND_JAPAN,
         StartupRegion::JapanWide => controls::S610_BAND_JAPAN_WIDE,
+        StartupRegion::Oirt => controls::S610_BAND_EU_US,
         StartupRegion::Europe | StartupRegion::UnitedStates => controls::S610_BAND_EU_US,
     }
 }
