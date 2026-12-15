@@ -412,13 +412,17 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
 #[test]
 fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
     // Closed FFI selector enum rejects invalid / out-of-range indices before reaching libc::read.
-    assert_eq!(v4l2::Rtc6226Fifo::from_index(0), None);
+    assert_eq!(v4l2::Rtc6226Fifo::from_index(0), Some(v4l2::Rtc6226Fifo::SearchList));
     assert_eq!(v4l2::Rtc6226Fifo::from_index(6), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(257), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(usize::MAX), None);
     assert_eq!(
         v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_EVENTS),
         Some(v4l2::Rtc6226Fifo::Events)
+    );
+    assert_eq!(
+        v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_SEARCH_LIST),
+        Some(v4l2::Rtc6226Fifo::SearchList)
     );
 
     let dev = FakeV4l2::new();
