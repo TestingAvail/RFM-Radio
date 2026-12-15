@@ -470,7 +470,7 @@ fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
     dev.push_event(Ok(vec![0])); // RADIO_READY
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink.clone(), sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
 
     let cfg = StartupConfig {
         frequency_khz: 98_500,
