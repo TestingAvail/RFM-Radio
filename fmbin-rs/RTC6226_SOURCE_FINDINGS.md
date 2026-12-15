@@ -1,0 +1,106 @@
+# RTC6226 source-audit findings
+
+This file records findings from comparing the userspace backend with a public Android Qualcomm
+kernel implementation at:
+
+- Kernel repository: `android.googlesource.com/kernel/msm.git`
+- Commit: `213a98609ee3f7fbeebec7abf2bd7f20c55767a3`
+- File: `drivers/media/radio/rtc6226/radio-rtc6226-common.c`
+
+This is a specific public kernel implementation, not a guarantee about every device kernel.
+
+## Confirmed ABI facts
+
+| Topic | Driver behavior | Userspace implication | Status |
+|---|---|---|---|
+| Hardware seek | Rejects `VIDIOC_S_HW_FREQ_SEEK` when `O_NONBLOCK` is set | RTC6226 descriptor must be blocking before seek | Driver-source confirmed |
+| DQBUF | FIFO selector is `buffer.index`; maximum `buffer.length` is 128 bytes | DQBUF staging buffer must be <=128 | Driver-source confirmed |
+| read() | `count` is interpreted as FIFO selector, not byte count; copy length is fixed at 128 | Keep this special ABI behind a closed selector enum | Driver-source confirmed |
+| FIFO 0 | Search-list FIFO; ordinary `read(..., count=0)` cannot retrieve it | Use DQBUF for FIFO 0 | Driver-source confirmed |
+| Event FIFO | DQBUF/read wait interruptibly for event data | Stop path must interrupt the blocked reader | Driver-source confirmed |
+| S_TUNER | Writes MPXCFG audio mode and RADIOSEEKCFG1/2 band limits | Range and stereo mode are both affected by S_TUNER | Driver-source confirmed |
+| G_TUNER | Reports range, mono/stereo status and raw RSSI; also unconditionally sets RDS subchannel flag | Only use the stereo flag as actual receive-status evidence; RDS flag is not a reliable lock indicator | Driver-source confirmed |
+| G_FREQUENCY | Returns hardware channel frequency using V4L2 frequency multiplier | Validate Hz/kHz conversion against the kernel's TUNE_PARAM/TUNE_STEP_SIZE | Driver-source confirmed |
+| RDS_STD | Enables RDS and STC interrupt bits but leaves RDS_EN commented out | RDSON and RDS_STD are separate operations | Driver-source confirmed |
+| LP_MODE | Toggles RDS interrupt enable only | Must not be presented as a tuner power mode | Driver-source confirmed |
+| SIGNAL_TH | Divides input by four and writes the RSSI threshold field | Values passed by userspace must be in the driver's expected units | Driver-source confirmed |
+| AF_JUMP / ANTENNA | Accepted as no-op in this implementation | Do not advertise as functional | Driver-source confirmed |
+| RDSGROUP controls | May turn RDS on, but do not implement Qualcomm-style group filtering | Skip Qualcomm-only group configuration | Driver-source confirmed |
+| SOFT_MUTE | Sets/clears the soft-mute disable bit | Boolean mapping is implemented by the driver | Driver-source confirmed |
+| AUDIO_MUTE | Value 1 clears DIS_MUTE; other values set DIS_MUTE | The backend's 0=unmute / non-1=mute mapping is consistent | Driver-source confirmed |
+| AUDIO_VOLUME | Values above 15 are replaced with 8 in this driver | If volume is ever exposed, clamp to 0..15 before ioctl | Driver-source confirmed |
+
+## Newly identified risks / follow-up candidates
+
+### R6226-001 — RSSI signed conversion may be semantically wrong
+
+- Current userspace helper: `radio/rmssi.rs::decode_rmssi` reinterprets the low byte as signed i8.
+- Kernel source: `G_TUNER` documents signal as raw `0..0xff`, with min worst / max best, and assigns
+  `RSSI & RSSI_RSSI` directly to `tuner.signal`.
+- Risk: converting values >=128 into negative numbers may be incompatible with the driver's raw
+  dBuV-like scale and may make signal threshold/UI interpretation misleading.
+- Classification: **driver-source confirmed raw representation; userspace unit mapping unresolved**.
+- No blind conversion change should be made. First trace the Android/UI RMSSI contract and compare
+  other backends, then use device measurements or vendor calibration to define a mapping.
+
+### R6226-002 — S_TUNER range update is not verified by readback
+
+- Userspace currently trusts a successful `VIDIOC_S_TUNER` and updates its cached region.
+- The inspected kernel handler writes MPXCFG, RADIOSEEKCFG1 and RADIOSEEKCFG2 sequentially.
+- In this kernel source, the return value is overwritten by later register writes; an earlier
+  write failure can be hidden by a later successful write.
+- Risk: the ioctl may report success even if only part of the tuner range/audio configuration was
+  applied.
+- Classification: **driver-source confirmed implementation hazard; device impact unknown**.
+- Candidate: after S_TUNER, read G_TUNER and verify range and audmode. Add mocks for first/second/last
+  register failure and mismatched readback before deciding whether this belongs in PR.
+
+### R6226-003 — S_CTRL BAND also hides partial register-write failure
+
+- The kernel handler writes RADIOSEEKCFG1 and RADIOSEEKCFG2 and overwrites `retval` with the second
+  write result.
+- The current backend uses S_TUNER for range configuration, not the private BAND control.
+- Classification: **driver-source confirmed; not currently the selected userspace path**.
+- Keep as kernel behavior note; do not add a redundant BAND ioctl.
+
+### R6226-004 — G_TUNER RDS flag is not evidence of an RDS station
+
+- The inspected driver unconditionally ORs `V4L2_TUNER_SUB_RDS` into `rxsubchans`.
+- Classification: **driver-source confirmed**.
+- Never use `rxsubchans & V4L2_TUNER_SUB_RDS` as proof that a station is broadcasting decodable RDS.
+
+### R6226-005 — Driver-side RSSI threshold validation contains a suspicious condition
+
+- The inspected helper uses `if (rssi < MIN_RSSI && rssi > MAX_RSSI)`, which cannot be true when
+  `MIN_RSSI <= MAX_RSSI`.
+- It then divides the supplied threshold by four and writes it into the register field.
+- Classification: **driver-source confirmed apparent kernel bug; exact constants and impact require header review**.
+- Userspace should validate its own values and must not rely on the kernel to reject out-of-range
+  thresholds. Verify the min/max constants in the matching `radio-rtc6226.h` before proposing any
+  range clamp.
+
+### R6226-006 — S_TUNER index handling is permissive
+
+- The inspected handler returns success for a nonzero tuner index via its `done` path rather than
+  explicitly returning `-EINVAL`.
+- Current userspace always sends index 0.
+- Classification: **driver-source confirmed; no current bug if index remains fixed at zero**.
+- Keep the index fixed and test that the mock sees zero.
+
+## Tests to add before promoting code
+
+1. Record full `V4l2Tuner` passed to S_TUNER; assert tuner index, radio type, range and audmode.
+2. Mock G_TUNER readback with correct, stale, partially updated and malformed range values.
+3. Inject S_TUNER failure and verify cached region is not advanced.
+4. Inject partial-range behavior (simulated success with wrong readback) and verify backend reports
+   a failure instead of silently claiming the requested region.
+5. Test G_TUNER signal values 0, 1, 127, 128, 254 and 255 through the entire metric path.
+6. Test that the RDS subchannel flag is not used as RDS lock/availability evidence.
+7. Test threshold boundary values and reject negative/too-large values in userspace.
+8. Test all mute/soft-mute/volume control mappings with exact values and recorded ioctl calls.
+
+## Important caution
+
+The public driver source has implementation quirks and bugs. Userspace can defend against some of
+them (range readback, input validation, not advertising no-op controls), but cannot repair RF
+calibration, chip register programming, or kernel-side races from this repository alone.
