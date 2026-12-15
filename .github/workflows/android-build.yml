@@ -130,11 +130,17 @@ jobs:
             ~/.cargo/git/db/
           key: cargo-${{ runner.os }}-${{ hashFiles('fmbin-rs/Cargo.lock') }}
 
-      - name: Build debug APK and run unit tests
+      - name: Build debug APK
+        id: build-debug
         if: steps.release.outputs.tag_name == ''
-        run: bash ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest
+        run: bash ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Build both release APKs and run unit tests
+      - name: Run debug unit tests
+        if: steps.release.outputs.tag_name == ''
+        run: bash ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Build release APKs
+        id: build-release
         if: steps.release.outputs.tag_name != ''
         env:
           ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
@@ -147,7 +153,11 @@ jobs:
             umask 077
             printf '%s' "${ANDROID_RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${ANDROID_RELEASE_KEYSTORE_PATH}"
           fi
-          bash ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:testDebugUnitTest
+          bash ./gradlew --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Run release unit tests
+        if: steps.release.outputs.tag_name != ''
+        run: bash ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Remove release keystore
         if: always()
@@ -160,6 +170,7 @@ jobs:
         run: bash .github/scripts/verify-release-apks.sh "${EXPECTED_VERSION}"
 
       - name: Upload APK
+        if: always() && (steps.build-debug.outcome == 'success' || steps.build-release.outcome == 'success')
         uses: actions/upload-artifact@v7
         with:
           name: app-${{ steps.release.outputs.tag_name != '' && 'release' || 'debug' }}-apk
