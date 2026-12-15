@@ -427,11 +427,9 @@ impl QcomCore {
             (parser::RdsSearchListKind::AbsoluteChannels, 0)
         };
 
-        let Some(stations) = parser::parse_rds_search_list_payload(
-            &buf[..bytes],
-            kind,
-            base_frequency_khz,
-        ) else {
+        let Some(stations) =
+            parser::parse_rds_search_list_payload(&buf[..bytes], kind, base_frequency_khz)
+        else {
             log_msg!(self.log, "search", "parse station list failed");
             return Vec::new();
         };
