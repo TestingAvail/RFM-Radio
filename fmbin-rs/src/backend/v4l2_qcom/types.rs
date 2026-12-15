@@ -45,7 +45,6 @@ impl ChannelSpace {
         match spacing_khz {
             50 => Self::Space50Khz,
             200 => Self::Space200Khz,
-            30 | 100 => Self::Space100Khz,
             _ => Self::Space100Khz,
         }
     }
