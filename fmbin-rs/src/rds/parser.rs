@@ -319,8 +319,12 @@ pub fn parse_rds_search_list_payload(
 
     let reported_count = payload[0] as usize;
     let available = (payload.len() - 1) / SEARCH_ENTRY_SIZE;
-    let count = reported_count.min(MAX_RDS_SEARCH_COUNT).min(available);
 
+    if reported_count > MAX_RDS_SEARCH_COUNT || available < reported_count {
+        return None;
+    }
+
+    let count = reported_count;
     let mut frequencies_khz = Vec::with_capacity(count);
 
     for i in 0..count {
@@ -328,10 +332,11 @@ pub fn parse_rds_search_list_payload(
         let raw = rds_read_be16(payload, offset)? as i32;
 
         let freq = match kind {
-            RdsSearchListKind::RelativeOffsets => {
-                lower_frequency_khz + raw * RDS_SEARCH_CHANNEL_STEP_KHZ
+            RdsSearchListKind::RelativeOffsets => lower_frequency_khz
+                .checked_add(raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?)?,
+            RdsSearchListKind::AbsoluteChannels => {
+                raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?
             }
-            RdsSearchListKind::AbsoluteChannels => raw * RDS_SEARCH_CHANNEL_STEP_KHZ,
         };
 
         frequencies_khz.push(freq);
