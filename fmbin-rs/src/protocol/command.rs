@@ -333,16 +333,12 @@ mod tests {
     fn malformed_numeric_commands_are_rejected_instead_of_defaulted() {
         let host = NoBackend;
         for command in [
-            "setfreq nope",
-            "jump nope",
-            "seekhw 0",
-            "set_stereo 2",
-            "set_antenna nope",
-            "auto_af nope",
-            "slimbus nope",
-            "set_volume nope",
+            "set_region nope",
+            "set_spacing nope",
+            "set_soft_mute 2",
+            "set_notch_filter 3",
+            "set_signal_threshold nope",
             "set_force_use 1 nope",
-            "power_mode medium",
         ] {
             let response = route_command(command, &host);
             assert!(
@@ -350,6 +346,11 @@ mod tests {
                 "command={command:?}, response={response:?}"
             );
         }
+
+        assert_eq!(parse_int_arg(&["setfreq", "nope"], 1), None);
+        assert_eq!(parse_int_arg(&["setfreq", "-1"], 1), Some(-1));
+        assert_eq!(parse_bool_arg(&["set_stereo", "2"], 1), None);
+        assert_eq!(parse_bool_arg(&["set_stereo", "1"], 1), Some(true));
     }
 
     #[test]
