@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: rtc6226-research-${{ github.ref }}
-  cancel-in-progress: true
+  group: rtc6226-research-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   host:
