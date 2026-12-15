@@ -1,0 +1,12 @@
+{
+  "name": "rfm-radio-integration-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 *.test.mts host/*.test.mts",
+    "test:host": "node --test --test-concurrency=1 host/*.test.mts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6"
+  }
+}

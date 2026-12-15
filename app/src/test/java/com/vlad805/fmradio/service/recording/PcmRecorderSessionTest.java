@@ -183,6 +183,125 @@ public class PcmRecorderSessionTest {
         assertEquals(java.util.Arrays.asList(RdsSnapshot.EMPTY), recorder.rdsStates);
     }
 
+    @Test
+    public void throttlesSignalOnlyUpdatesToOnePerSecondWhileEmittingRdsImmediately() throws Throwable {
+        final PcmRecorderSession session = new PcmRecorderSession(10, 2, 0);
+        final FakeRecorder recorder = new FakeRecorder();
+        final RdsSnapshot base = new RdsSnapshot(100000, "RADIO", "", "1234",
+                com.vlad805.fmradio.models.RtPlusInfo.EMPTY, "DE", 10, false, true, -80, 15);
+        final RdsSnapshot jitterAt300ms = new RdsSnapshot(100000, "RADIO", "", "1234",
+                com.vlad805.fmradio.models.RtPlusInfo.EMPTY, "DE", 10, false, true, -78, 16);
+        final RdsSnapshot rdsChangeAt500ms = new RdsSnapshot(100000, "RADIO", "New RT", "1234",
+                com.vlad805.fmradio.models.RtPlusInfo.EMPTY, "DE", 10, false, true, -78, 16);
+        final RdsSnapshot signalAt1600ms = new RdsSnapshot(100000, "RADIO", "New RT", "1234",
+                com.vlad805.fmradio.models.RtPlusInfo.EMPTY, "DE", 10, false, true, -70, 22);
+
+        session.updateRds(base);
+        session.start(recorder);
+        session.append(new short[6], 6); // 300 ms
+        session.updateRds(jitterAt300ms); // throttled (< 1000 ms since last)
+        session.append(new short[4], 4); // 500 ms
+        session.updateRds(rdsChangeAt500ms); // core RDS changed -> immediate
+        session.append(new short[22], 22); // 1600 ms (1100 ms since 500 ms)
+        session.updateRds(signalAt1600ms); // >= 1000 ms -> recorded
+        session.stop();
+
+        assertEquals(java.util.Arrays.asList(0L, 500L, 1600L), recorder.rdsTimes);
+        assertEquals(java.util.Arrays.asList(base, rdsChangeAt500ms, signalAt1600ms), recorder.rdsStates);
+    }
+
+    @Test
+    public void computesHalfSecondDurationForStereo44100And48000Formats() throws Throwable {
+        for (final PcmFormat format : new PcmFormat[]{
+                PcmFormat.PCM16_STEREO_44100,
+                PcmFormat.PCM16_STEREO_48000
+        }) {
+            final PcmRecorderSession session = new PcmRecorderSession(
+                    format.sampleRateHz(),
+                    format.channelCount(),
+                    1
+            );
+            final FakeRecorder recorder = new FakeRecorder();
+            final int halfSecondInterleavedSamples = format.sampleRateHz();
+            session.append(new short[halfSecondInterleavedSamples], halfSecondInterleavedSamples);
+
+            assertEquals(500, session.start(recorder));
+            session.stop();
+            assertEquals(500, recorder.initialDurationMillis);
+            assertEquals(halfSecondInterleavedSamples, recorder.samples().length);
+        }
+    }
+
+    @Test
+    public void stopAsyncReturnsWithoutBlockingAndPublishesOnce() throws Throwable {
+        final PcmRecorderSession session = new PcmRecorderSession(10, 2, 0);
+        final CountDownLatch stopEntered = new CountDownLatch(1);
+        final CountDownLatch allowStopFinish = new CountDownLatch(1);
+        final CountDownLatch stopCompleted = new CountDownLatch(1);
+        final FakeRecorder recorder = new FakeRecorder() {
+            @Override
+            public void stopRecord() {
+                stopEntered.countDown();
+                try {
+                    allowStopFinish.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                super.stopRecord();
+                stopCompleted.countDown();
+            }
+        };
+
+        session.start(recorder);
+        session.append(sequence(1, 6), 6);
+
+        // Must return immediately even while stopRecord() is blocked on slow I/O.
+        session.stopAsync();
+        assertFalse(session.isRecording());
+        assertTrue(stopEntered.await(1, TimeUnit.SECONDS));
+
+        // Repeated stopAsync() calls must be no-ops and never double-publish.
+        session.stopAsync();
+        assertEquals(0, recorder.stopCount());
+
+        allowStopFinish.countDown();
+        assertTrue(stopCompleted.await(1, TimeUnit.SECONDS));
+        assertEquals(1, recorder.stopCount());
+        assertArrayEquals(sequence(1, 6), recorder.samples());
+    }
+
+    @Test
+    public void failAsyncAbortsActiveRecordingOnceAndRejectsFurtherPcm() throws Throwable {
+        final PcmRecorderSession session = new PcmRecorderSession(10, 2, 0);
+        final CountDownLatch failedLatch = new CountDownLatch(1);
+        final List<Throwable> failures = new ArrayList<>();
+        final FakeRecorder recorder = new FakeRecorder() {
+            @Override
+            public void failRecord(final Throwable error) {
+                failures.add(error);
+                failedLatch.countDown();
+            }
+        };
+
+        session.start(recorder);
+        session.append(sequence(1, 4), 4);
+        final RuntimeException cause = new RuntimeException("FM route lost");
+        session.failAsync(cause);
+
+        assertFalse(session.isRecording());
+        assertTrue(failedLatch.await(1, TimeUnit.SECONDS));
+
+        // Further PCM and manual stop after failure must not publish or fail again.
+        session.append(sequence(10, 4), 4);
+        session.stopAsync();
+        session.failAsync(new RuntimeException("duplicate"));
+
+        assertEquals(1, failures.size());
+        assertEquals(cause, failures.get(0));
+        assertEquals(0, recorder.stopCount());
+        assertArrayEquals(sequence(1, 4), recorder.samples());
+    }
+
     private static short[] sequence(final int start, final int length) {
         final short[] result = new short[length];
         for (int i = 0; i < length; i++) {

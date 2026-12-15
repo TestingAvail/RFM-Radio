@@ -1,5 +1,7 @@
 package com.vlad805.fmradio.preferences;
 
+import com.vlad805.fmradio.enums.TunerDriver;
+
 /**
  * vlad805 (c) 2021
  */
@@ -18,6 +20,7 @@ public class BandUtils {
     public static final int BAND_JAPAN_STANDARD = 2;
     public static final int BAND_JAPAN_WIDE = 3;
     public static final int BAND_US = 4;
+    public static final int BAND_OIRT = 5;
 
     public static final int SPACING_50kHz = 1;
     public static final int SPACING_100kHz = 2;
@@ -25,12 +28,25 @@ public class BandUtils {
 
     private static final BandLimit LIMIT_EU = new BandLimit(87500, 108000);
     private static final BandLimit LIMIT_JP_STD = new BandLimit(76000, 95000);
+    private static final BandLimit LIMIT_JP_STD_NARROW = new BandLimit(76000, 90000);
     private static final BandLimit LIMIT_JP_WIDE = new BandLimit(76000, 108000);
+    private static final BandLimit LIMIT_OIRT = new BandLimit(65900, 74000);
 
     public static BandLimit getBandLimit(final int type) {
+        return getBandLimit(type, null);
+    }
+
+    public static BandLimit getBandLimit(final int type, final TunerDriver driver) {
+        final boolean hasDriver = driver != null && driver.hasKnownCapabilities();
+        if (type == BAND_OIRT) {
+            return hasDriver && driver.supportsOirtBand() ? LIMIT_OIRT : LIMIT_EU;
+        }
+        if (hasDriver && !driver.supportsJapanWide() && (type == BAND_JAPAN_STANDARD || type == BAND_JAPAN_WIDE)) {
+            return japanStandardLimitFor(driver);
+        }
         switch (type) {
             case BAND_JAPAN_STANDARD: {
-                return LIMIT_JP_STD;
+                return hasDriver ? japanStandardLimitFor(driver) : LIMIT_JP_STD;
             }
 
             case BAND_JAPAN_WIDE: {
@@ -43,6 +59,27 @@ public class BandUtils {
                 return LIMIT_EU;
             }
         }
+    }
+
+    private static BandLimit japanStandardLimitFor(final TunerDriver driver) {
+        final int upperKhz = driver.getJapanStandardUpperKhz();
+        if (upperKhz == LIMIT_JP_STD.upper) {
+            return LIMIT_JP_STD;
+        }
+        if (upperKhz == LIMIT_JP_STD_NARROW.upper) {
+            return LIMIT_JP_STD_NARROW;
+        }
+        return new BandLimit(LIMIT_JP_STD.lower, upperKhz);
+    }
+
+    public static int getChannelSpacing(final int region, final int spacingPreference) {
+        return region == BAND_OIRT ? 30 : getSpacing(spacingPreference);
+    }
+
+    public static int snapOirtFrequency(final int frequencyKhz) {
+        final int clamped = Math.max(65900, Math.min(74000, frequencyKhz));
+        final int index = (clamped - 65900 + 15) / 30;
+        return Math.min(74000, 65900 + index * 30);
     }
 
     public static int getSpacing(final int type) {

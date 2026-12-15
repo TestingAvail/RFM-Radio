@@ -37,6 +37,7 @@ public final class PcmRecorderSession {
 
     private long capturedSamples;
     private long recordingStartSample;
+    private long lastSignalSample = Long.MIN_VALUE;
     private RdsSnapshot currentRds = RdsSnapshot.EMPTY;
     private final Deque<RdsChange> rdsHistory = new ArrayDeque<>();
 
@@ -55,7 +56,14 @@ public final class PcmRecorderSession {
         if (snapshot.equals(currentRds)) {
             return;
         }
+        if (snapshot.sameRdsCore(currentRds)) {
+            final long oneSecondSamples = (long) sampleRate * channelCount;
+            if (lastSignalSample != Long.MIN_VALUE && (capturedSamples - lastSignalSample) < oneSecondSamples) {
+                return;
+            }
+        }
         currentRds = snapshot;
+        lastSignalSample = capturedSamples;
         // Multiple events between PCM reads describe the same audio position.
         if (!rdsHistory.isEmpty() && rdsHistory.peekLast().sample == capturedSamples) {
             rdsHistory.removeLast();
@@ -155,21 +163,47 @@ public final class PcmRecorderSession {
         return preRollMillis;
     }
 
-    /** Stops the writer after all queued PCM has been encoded. */
+    /** Stops the writer and waits until all queued PCM has been encoded and finalized. */
     public void stop() {
-        final Writer activeWriter;
-        synchronized (this) {
-            activeWriter = writer;
-            writer = null;
-        }
-
+        final Writer activeWriter = detachWriter();
         if (activeWriter == null) {
             return;
         }
 
         activeWriter.finish();
         activeWriter.join();
-        activeWriter.recorder.stopRecord();
+    }
+
+    /**
+     * Detaches the active recorder and requests asynchronous drain and finalization
+     * on the writer thread without blocking the caller.
+     */
+    public void stopAsync() {
+        final Writer activeWriter = detachWriter();
+        if (activeWriter == null) {
+            return;
+        }
+
+        activeWriter.finish();
+    }
+
+    /**
+     * Detaches the active recorder and aborts it asynchronously on the writer thread
+     * after an unexpected capture failure.
+     */
+    public void failAsync(final Throwable error) {
+        final Writer activeWriter = detachWriter();
+        if (activeWriter == null) {
+            return;
+        }
+
+        activeWriter.fail(error);
+    }
+
+    private synchronized Writer detachWriter() {
+        final Writer activeWriter = writer;
+        writer = null;
+        return activeWriter;
     }
 
     /** @return Whether a destination recorder is currently active. */
@@ -188,6 +222,7 @@ public final class PcmRecorderSession {
         ringSize = 0;
         ringWritePosition = 0;
         capturedSamples = 0;
+        lastSignalSample = Long.MIN_VALUE;
         currentRds = RdsSnapshot.EMPTY;
         rdsHistory.clear();
     }
@@ -237,6 +272,12 @@ public final class PcmRecorderSession {
         /** Worker that serializes all calls to the destination recorder. */
         private final Thread thread = new Thread(this, "FmPcmWriter");
 
+        /** Set once stop has been requested so finish() never blocks on a full queue. */
+        private volatile boolean finishRequested;
+
+        /** Non-null when the recording was aborted by a capture failure. */
+        private volatile Throwable failure;
+
         private Writer(final IFMRecorder recorder) {
             this.recorder = recorder;
         }
@@ -262,12 +303,24 @@ public final class PcmRecorderSession {
             thread.start();
         }
 
-        /** Queues the end marker after all previously submitted PCM. */
+        /** Requests termination after all previously submitted PCM without blocking the caller. */
         private void finish() {
-            enqueue(FINISH);
+            finishRequested = true;
+            queue.offer(FINISH);
         }
 
-        /** Waits until all queued PCM has been written. */
+        /**
+         * Requests finish due to capture failure without blocking the caller.
+         * Remaining valid PCM already queued before the failure is drained, then {@link IFMRecorder#failRecord}
+         * is invoked so the partial recording can be finalized and reported as interrupted.
+         */
+        private void fail(final Throwable error) {
+            failure = error != null ? error : new RuntimeException("Recording failed");
+            finishRequested = true;
+            queue.offer(FINISH);
+        }
+
+        /** Waits until all queued PCM has been written and finalized. */
         private void join() {
             boolean interrupted = false;
             while (thread.isAlive()) {
@@ -286,14 +339,26 @@ public final class PcmRecorderSession {
         public void run() {
             try {
                 while (true) {
-                    final short[] data = queue.take();
+                    short[] data = queue.poll();
+                    if (data == null) {
+                        if (finishRequested) {
+                            break;
+                        }
+                        data = queue.take();
+                    }
                     if (data == FINISH) {
-                        return;
+                        break;
                     }
                     recorder.record(data, data.length);
                 }
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
+            } finally {
+                if (failure != null) {
+                    recorder.failRecord(failure);
+                } else {
+                    recorder.stopRecord();
+                }
             }
         }
     }

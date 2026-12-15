@@ -11,47 +11,48 @@ import android.media.AudioFormat;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.AudioRecord;
-import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Environment;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.RequiresPermission;
+import androidx.core.content.ContextCompat;
+import androidx.media.VolumeProviderCompat;
 
-import com.vlad805.fmradio.C;
-import com.vlad805.fmradio.Storage;
-import com.vlad805.fmradio.Utils;
 import com.vlad805.fmradio.service.fm.RecordError;
-import com.vlad805.fmradio.service.recording.IAudioRecordable;
 import com.vlad805.fmradio.service.recording.IFMRecorder;
-import com.vlad805.fmradio.service.recording.PcmRecorderSession;
-import com.vlad805.fmradio.service.recording.RdsSnapshot;
-import com.vlad805.fmradio.service.recording.RecordService;
+import com.vlad805.fmradio.service.recording.PcmFormat;
 import com.vlad805.fmradio.service.recording.RecordingStorage;
+
+import java.io.IOException;
 
 /**
  * FM2/Helium devices route FM audio directly inside audio HAL.
  * No AudioRecord bridge is needed here.
  */
-public class RoutingAudioService extends AudioService implements IAudioRecordable {
+public class RoutingAudioService extends AudioService {
 	private static final String TAG = "QFm2Audio";
 
 	// Values from @hide Android API
 	private static final String ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
 	private static final String EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
-	private static final int RECORDING_UPDATE_MS = 1000;
+	private static final int FM_ROUTE_SETTLE_TIMEOUT_MS = 300;
+	private static final int FM_ROUTE_POLL_INTERVAL_MS = 25;
 
-	private static final int DEVICE_OUT_FM = resolveAudioSystemDevice("DEVICE_OUT_FM", 0);
-	private static final int DEVICE_OUT_SPEAKER = resolveAudioSystemDevice("DEVICE_OUT_SPEAKER", 0x2);
-	private static final int DEVICE_OUT_WIRED_HEADSET = resolveAudioSystemDevice("DEVICE_OUT_WIRED_HEADSET", 0x4);
+	public interface RemoteVolumeHost {
+		void setRemoteVolumeProvider(VolumeProviderCompat provider);
+	}
 
-    private final Context mContext;
+	private final Context mContext;
+	private final RoutedAudioPolicy mPolicy;
 	private boolean mIsActive = false;
 	private boolean mVolumeListenerRegistered = false;
-	private boolean mSpeakerEnabled = false;
+	private AudioOutput mOutput = AudioOutput.HEADPHONES;
+	private volatile RemoteVolumeHost mRemoteVolumeHost;
+
+	/** Guards capture lifecycle without colliding with AudioService monitor. */
+	private final Object mCaptureLock = new Object();
 
 	/** FM input capture kept alive while pre-roll or on-demand recording is active. */
 	private AudioRecord mRecordingAudioRecord;
@@ -60,36 +61,10 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 	private Thread mRecordingThread;
 
 	/** Destination recorder used by the current recording request. */
-	private IFMRecorder mPcmRecorder;
-
-	/** Session retaining captured PCM and forwarding it to {@link #mPcmRecorder}. */
-	private volatile PcmRecorderSession mPcmSession;
-	private RdsSnapshot mRdsSnapshot = RdsSnapshot.EMPTY;
-
-	/** Whether FM PCM history should remain active during playback. */
-	private boolean mPreRollEnabled;
-
-	/** Preference value deferred until the active recording is stopped. */
-	private Boolean mPendingPreRollEnabled;
+	private volatile IFMRecorder mPcmRecorder;
 
 	/** Whether the current record action had to start an on-demand FM capture. */
 	private boolean mCaptureStartedForRecording;
-
-	/** Main-thread handler publishing recording progress. */
-	private final Handler mRecordingHandler = new Handler(Looper.getMainLooper());
-
-	/** Periodically refreshes duration and file size while recording. */
-	private final Runnable mRecordingUpdateRunnable = new Runnable() {
-		@Override
-		public void run() {
-			if (mPcmRecorder == null) {
-				return;
-			}
-
-			sendRecordingUpdate(C.Event.RECORD_TIME_UPDATE);
-			mRecordingHandler.postDelayed(this, RECORDING_UPDATE_MS);
-		}
-	};
 
 	private final BroadcastReceiver mVolumeReceiver = new BroadcastReceiver() {
 		@Override
@@ -103,28 +78,25 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 				return;
 			}
 
-				final int device = getCurrentVolumeDeviceType();
-				Log.d(TAG, "onVolumeChanged: refreshing fm_volume for device=" + device);
-				applyVolume(device);
-			}
+			mPolicy.onMusicVolumeChanged(mOutput);
+		}
 	};
 
-	public RoutingAudioService(final Context context) {
+	public RoutingAudioService(final Context context, final RoutedAudioPolicy policy) {
 		super(context);
 		mContext = context.getApplicationContext();
-		mPreRollEnabled = Storage.getPrefBoolean(
-				context,
-				C.PrefKey.RECORDING_SAVE_PAST,
-				C.PrefDefaultValue.RECORDING_SAVE_PAST
-		);
-		mPcmSession = createPcmSession(mPreRollEnabled);
+		mPolicy = policy;
+	}
+
+	public void setRemoteVolumeHost(final RemoteVolumeHost host) {
+		mRemoteVolumeHost = host;
 	}
 
 	@Override
 	public void startAudio() {
 		if (mIsActive) {
 			Log.d(TAG, "startAudio: already active, refreshing route");
-			applyRoute(true, mSpeakerEnabled, true);
+			mPolicy.applyRoute(true, mOutput, true);
 			return;
 		}
 
@@ -132,7 +104,7 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 		requestForFocus(true);
 		registerVolumeListener();
 		mIsActive = true;
-		applyRoute(true, mSpeakerEnabled, true);
+		mPolicy.applyRoute(true, mOutput, true);
 		if (mPreRollEnabled && hasRecordAudioPermission()) {
 			try {
 				startPcmCapture();
@@ -153,111 +125,43 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 		stopPcmCapture();
 		mPcmSession.clearHistory();
 		Log.d(TAG, "stopAudio: disabling FM route");
-		applyRoute(false, mSpeakerEnabled, false);
+		mPolicy.applyRoute(false, mOutput, false);
 		mIsActive = false;
+		stopPlaybackActivityKeeper();
 		unregisterVolumeListener();
 		requestForFocus(false);
 	}
 
 	@Override
-	public void setSpeakerEnabled(final boolean enabled) {
-		Log.d(TAG, "setSpeakerEnabled: enabled=" + enabled + " active=" + mIsActive);
-		mSpeakerEnabled = enabled;
+	public PcmFormat getPcmFormat() {
+		return PcmFormat.PCM16_STEREO_48000;
+	}
+
+	@Override
+	public AudioOutput getOutput() {
+		return mPolicy.getOutput(mOutput);
+	}
+
+	@Override
+	public void setOutput(final AudioOutput output) {
+		Log.d(TAG, "setOutput: output=" + output + " active=" + mIsActive);
+		mOutput = output;
 		if (mIsActive) {
-			applyRoute(true, enabled, false);
+			mPolicy.applyRoute(true, output, false);
 		}
-	}
-
-	private int getCurrentVolumeDeviceType() {
-		return mSpeakerEnabled ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_WIRED_HEADPHONES;
-	}
-
-	private void applyRoute(final boolean enable, final boolean speakerEnabled, final boolean updateVolume) {
-		if (mAudioManager == null) {
-			Log.e(TAG, "applyRoute: AudioManager is null");
-			return;
-		}
-
-		final int routeDevice = speakerEnabled ? DEVICE_OUT_SPEAKER : DEVICE_OUT_WIRED_HEADSET;
-		final int volumeDeviceType = speakerEnabled ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_WIRED_HEADPHONES;
-		final int route = enable ? (routeDevice | DEVICE_OUT_FM) : routeDevice;
-		Log.d(TAG, "applyRoute: enable=" + enable + " speaker=" + speakerEnabled + " routeDevice=" + routeDevice + " deviceOutFm=" + DEVICE_OUT_FM + " route=" + route);
-		applyFrameworkRoute(speakerEnabled);
-
-		if (enable) {
-			final String fmStatus = mAudioManager.getParameters("fm_status");
-			Log.d(TAG, "applyRoute: fm_status=" + fmStatus);
-			if (fmStatus != null && fmStatus.contains("1")) {
-				// AudioManager routing parameters use AudioSystem.DEVICE_OUT_* masks, not AudioDeviceInfo.TYPE_* constants.
-				final int resetRoute = DEVICE_OUT_WIRED_HEADSET | DEVICE_OUT_FM;
-				Log.d(TAG, "applyRoute: FM hardwareLoopback already active, resetting via fm_routing=" + resetRoute);
-				sendAudioParameter("fm_routing", resetRoute);
-			}
-			if (updateVolume) {
-				applyVolume(volumeDeviceType);
-			}
-			sendAudioParameter("fm_mute", 0);
-			sendAudioParameter("fm_routing", route);
-			sendAudioParameter("handle_fm", route);
-			return;
-		}
-
-		sendAudioParameter("fm_routing", route);
-		sendAudioParameter("handle_fm", route);
-	}
-
-	private void applyFrameworkRoute(final boolean speakerEnabled) {
-		try {
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-				if (speakerEnabled) {
-					for (final AudioDeviceInfo device : mAudioManager.getAvailableCommunicationDevices()) {
-						if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-							mAudioManager.setCommunicationDevice(device);
-							return;
-						}
-					}
-				} else {
-					mAudioManager.clearCommunicationDevice();
-				}
-			}
-			mAudioManager.setSpeakerphoneOn(speakerEnabled);
-		} catch (Throwable t) {
-			Log.w(TAG, "applyFrameworkRoute failed for speaker=" + speakerEnabled, t);
-		}
-	}
-
-	private void applyVolume(final int device) {
-		try {
-			final int volumeIndex = mAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-			final float volume = resolveMusicStreamGain(volumeIndex, device);
-			Log.d(TAG, "applyVolume: index=" + volumeIndex + " volume=" + volume);
-			sendAudioParameter("fm_volume", String.valueOf(volume));
-		} catch (Throwable t) {
-			Log.e(TAG, "applyVolume failed", t);
-		}
-	}
-
-	private float resolveMusicStreamGain(final int volumeIndex, final int device) {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-			final float decibels = mAudioManager.getStreamVolumeDb(AudioManager.STREAM_MUSIC, volumeIndex, device);
-			final float volume = (float) Math.exp(decibels * 0.115129f);
-			Log.d(TAG, "resolveMusicStreamGain: dB=" + decibels);
-			return volume;
-		}
-
-		final int maxVolume = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-		if (maxVolume <= 0) {
-			return 0f;
-		}
-
-		return Math.max(0f, Math.min(1f, volumeIndex / (float) maxVolume));
+		mPolicy.afterOutputChanged(output);
 	}
 
 	private void registerVolumeListener() {
 		if (mVolumeListenerRegistered) {
 			return;
 		}
-		mContext.registerReceiver(mVolumeReceiver, new IntentFilter(ACTION_VOLUME_CHANGED));
+		ContextCompat.registerReceiver(
+				mContext,
+				mVolumeReceiver,
+				new IntentFilter(ACTION_VOLUME_CHANGED),
+				ContextCompat.RECEIVER_EXPORTED
+		);
 		mVolumeListenerRegistered = true;
 	}
 
@@ -271,20 +175,6 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 			Log.w(TAG, "unregisterVolumeListener failed", t);
 		}
 		mVolumeListenerRegistered = false;
-	}
-
-	private void sendAudioParameter(final String key, final int value) {
-		sendAudioParameter(key, String.valueOf(value));
-	}
-
-	private void sendAudioParameter(final String key, final String value) {
-		final String pair = key + "=" + value;
-		try {
-			Log.d(TAG, "setParameters: " + pair);
-			mAudioManager.setParameters(pair);
-		} catch (Throwable t) {
-			Log.e(TAG, "setParameters failed: " + pair, t);
-		}
 	}
 
 	@RequiresPermission(Manifest.permission.RECORD_AUDIO)
@@ -318,7 +208,6 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 		}
 
 		mPcmRecorder = recorder;
-		startRecordingTimer();
 	}
 
 	/**
@@ -328,9 +217,16 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 	 */
 	@SuppressLint("MissingPermission")
 	private void startPcmCapture() throws RecordError {
-		if (mRecordingAudioRecord != null) {
-			return;
+		synchronized (mCaptureLock) {
+			if (mRecordingAudioRecord != null) {
+				return;
+			}
+			startPcmCaptureLocked();
 		}
+	}
+
+	@SuppressLint("MissingPermission")
+	private void startPcmCaptureLocked() throws RecordError {
 		if (!hasRecordAudioPermission()) {
 			throw new RecordError("Please allow microphone access before recording");
 		}
@@ -340,8 +236,9 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 			throw new RecordError("FM Tuner input device not found");
 		}
 
+		final PcmFormat pcmFormat = getPcmFormat();
 		final int bufferSize = AudioRecord.getMinBufferSize(
-				48000,
+				pcmFormat.sampleRateHz(),
 				AudioFormat.CHANNEL_IN_STEREO,
 				AudioFormat.ENCODING_PCM_16BIT
 		);
@@ -350,50 +247,51 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 		}
 
 		final AudioFormat format = new AudioFormat.Builder()
-				.setSampleRate(48000)
+				.setSampleRate(pcmFormat.sampleRateHz())
 				.setEncoding(AudioFormat.ENCODING_PCM_16BIT)
 				.setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
 				.build();
 
-		final AudioRecord audioRecord;
-		try {
-			audioRecord = new AudioRecord.Builder()
-					.setAudioSource(MediaRecorder.AudioSource.DEFAULT)
-					.setAudioFormat(format)
-					.setBufferSizeInBytes(bufferSize * 2)
-					.build();
-		} catch (Throwable t) {
-			Log.e(TAG, "startAudioRecordRecorder: AudioRecord build failed", t);
-			throw new RecordError("Cannot create AudioRecord");
-		}
+		mPolicy.beforeCaptureStart();
 
-		if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
-			audioRecord.release();
+		final AudioRecord audioRecord = createFmAudioRecord(format, bufferSize * 2, fmTuner, pcmFormat);
+		if (audioRecord == null) {
+			mPolicy.onCaptureStartFailed();
 			throw new RecordError("AudioRecord init failed");
 		}
 
-		if (!audioRecord.setPreferredDevice(fmTuner)) {
-			Log.w(TAG, "startAudioRecordRecorder: setPreferredDevice(FM Tuner) returned false");
-		}
-
-		try {
-			audioRecord.startRecording();
-		} catch (Throwable t) {
-			audioRecord.release();
-			throw new RecordError("AudioRecord.startRecording failed");
-		}
-
 		mRecordingAudioRecord = audioRecord;
+		mPolicy.onCaptureStarted(mRemoteVolumeHost);
+
+		// AudioRecord is created with bufferSize * 2 bytes; each PCM_16BIT sample is 2 bytes,
+		// so its internal ringbuffer holds bufferSize * 2 / 2 = bufferSize shorts.
+		final int recordBufferShorts = (bufferSize * 2) / 2;
+		final RoutedAudioPolicy.CapturePcmProcessor pcmProcessor = mPolicy.createCapturePcmProcessor(recordBufferShorts);
 
 		mRecordingThread = new Thread(() -> {
 			final short[] buffer = new short[bufferSize / 2];
+			// Set only on unexpected FM input loss (route change or dead audio server).
+			// Normal user-initiated teardown via stopPcmCapture() clears mRecordingAudioRecord
+			// and interrupts this thread first, so it never reports a capture failure.
+			Throwable captureFailure = null;
 			try {
 				while (mRecordingAudioRecord == audioRecord && !Thread.currentThread().isInterrupted()) {
 					final int read = audioRecord.read(buffer, 0, buffer.length);
 					if (read > 0) {
+						if (!isActiveFmCapture(audioRecord)) {
+							Log.e(TAG, "FM capture lost FM_TUNER route, stopping capture");
+							if (mRecordingAudioRecord == audioRecord && !Thread.currentThread().isInterrupted()) {
+								captureFailure = new IOException("FM capture lost FM_TUNER route");
+							}
+							break;
+						}
+						if (pcmProcessor != null) {
+							pcmProcessor.process(buffer, read);
+						}
 						mPcmSession.append(buffer, read);
 					} else if (read == AudioRecord.ERROR_DEAD_OBJECT) {
 						Log.e(TAG, "FM capture audio server died");
+						captureFailure = new IOException("FM capture audio server died");
 						break;
 					} else {
 						Log.w(TAG, "FM capture read returned " + read);
@@ -402,25 +300,31 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 				}
 			} finally {
 				boolean ownsAudioRecord = false;
-				synchronized (RoutingAudioService.this) {
+				synchronized (mCaptureLock) {
+					// If mRecordingAudioRecord still points to our instance, the worker exited on
+					// its own (not via stopPcmCapture()) and is responsible for cleanup.
 					if (mRecordingAudioRecord == audioRecord) {
 						mRecordingAudioRecord = null;
 						mRecordingThread = null;
 						ownsAudioRecord = true;
+						if (captureFailure != null) {
+							mPcmRecorder = null;
+							mCaptureStartedForRecording = false;
+						}
+						mPolicy.onCaptureStopped(mRemoteVolumeHost);
 					}
 				}
 				if (ownsAudioRecord) {
+					if (captureFailure != null) {
+						// Finalize any active recording as interrupted (no-op if only pre-roll capture was
+						// running) so already-captured audio is saved and the UI exits recording state.
+						mPcmSession.failAsync(captureFailure);
+					}
 					audioRecord.release();
 				}
 			}
 		}, "Fm2RecordPcm");
 		mRecordingThread.start();
-	}
-
-	@Override
-	public synchronized void updateRds(final RdsSnapshot snapshot) {
-		mRdsSnapshot = snapshot;
-		mPcmSession.updateRds(snapshot);
 	}
 
 	@Override
@@ -430,39 +334,24 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 		}
 
 		Log.d(TAG, "stopRecord");
-		stopRecordingTimer();
-		mPcmSession.stop();
+		mPcmSession.stopAsync();
 		mPcmRecorder = null;
 
 		if (mCaptureStartedForRecording && !mPreRollEnabled) {
 			stopPcmCapture();
 		}
 		mCaptureStartedForRecording = false;
-		if (mPendingPreRollEnabled != null) {
-			applyPreRollEnabled(mPendingPreRollEnabled);
-			mPendingPreRollEnabled = null;
-		}
-	}
-
-	/** Applies a pre-roll preference change or defers it during active recording. */
-	@Override
-	public void setPreRollEnabled(final boolean enabled) {
-		if (mPcmSession.isRecording()) {
-			mPendingPreRollEnabled = enabled;
-			return;
-		}
-		applyPreRollEnabled(enabled);
+		applyPendingPreRollEnabled();
 	}
 
 	/** Reconfigures PCM history and starts or stops persistent HAL capture. */
-	private void applyPreRollEnabled(final boolean enabled) {
+	@Override
+	protected void applyPreRollEnabled(final boolean enabled) {
 		if (!enabled) {
 			stopPcmCapture();
 		}
 
-		mPreRollEnabled = enabled;
-		mPcmSession = createPcmSession(enabled);
-		mPcmSession.updateRds(mRdsSnapshot);
+		super.applyPreRollEnabled(enabled);
 		if (enabled && mIsActive && hasRecordAudioPermission()) {
 			try {
 				startPcmCapture();
@@ -472,27 +361,13 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 		}
 	}
 
-	/**
-	 * Creates a session matching the fixed HAL FM capture format.
-	 *
-	 * @param enabled Whether the session should retain pre-roll samples
-	 * @return Configured PCM session
-	 */
-	private PcmRecorderSession createPcmSession(final boolean enabled) {
-		return new PcmRecorderSession(
-				48000,
-				2,
-				enabled ? C.Config.RECORDING_PRE_ROLL_SECONDS : 0
-		);
-	}
-
 	/** Stops the HAL capture worker and releases its {@link AudioRecord}. */
 	private void stopPcmCapture() {
 		final AudioRecord audioRecord;
 		final Thread recordingThread;
 
 		// Detach the capture first so the read loop cannot publish more PCM.
-		synchronized (this) {
+		synchronized (mCaptureLock) {
 			audioRecord = mRecordingAudioRecord;
 			recordingThread = mRecordingThread;
 			mRecordingAudioRecord = null;
@@ -528,55 +403,199 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 			}
 		}
 		audioRecord.release();
-	}
-
-	/** Starts periodic recording progress broadcasts. */
-	private void startRecordingTimer() {
-		stopRecordingTimer();
-		mRecordingHandler.postDelayed(mRecordingUpdateRunnable, RECORDING_UPDATE_MS);
-	}
-
-	/** Stops periodic recording progress broadcasts. */
-	private void stopRecordingTimer() {
-		mRecordingHandler.removeCallbacks(mRecordingUpdateRunnable);
-	}
-
-	/** Sends current recording metadata to UI and notification receivers. */
-	private void sendRecordingUpdate(final String event) {
-		final String displayPath = getRecordingDisplayPath();
-		if (displayPath == null) {
-			return;
+		synchronized (mCaptureLock) {
+			if (mRecordingAudioRecord == null) {
+				mPolicy.onCaptureStopped(mRemoteVolumeHost);
+			}
 		}
-
-		final long durationSec = getRecordingDurationSeconds();
-		final long fileSize = getRecordingSizeBytes();
-
-		Utils.sendAppBroadcast(mContext, new Intent(event)
-				.putExtra(C.Key.SIZE, (int) Math.min(Integer.MAX_VALUE, fileSize))
-				.putExtra(C.Key.DURATION, (int) Math.min(Integer.MAX_VALUE, durationSec))
-				.putExtra(C.Key.PATH, displayPath));
 	}
 
-	private String getRecordingDisplayPath() {
-		if (mPcmRecorder instanceof RecordService) {
-			return ((RecordService) mPcmRecorder).getDisplayPath();
+	interface CaptureCandidate {
+		boolean isInitialized();
+
+		boolean matchesFormat(PcmFormat format);
+
+		boolean setPreferredFmDevice();
+
+		void startRecording();
+
+		int getRecordingState();
+
+		Integer getRoutedDeviceType();
+
+		void stop();
+
+		void release();
+	}
+
+	interface CaptureCandidateFactory {
+		CaptureCandidate create(int source);
+	}
+
+	static boolean isActiveFmCapture(final AudioRecord audioRecord) {
+		if (audioRecord.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+			return false;
+		}
+		final AudioDeviceInfo routed = audioRecord.getRoutedDevice();
+		return routed == null || routed.getType() == AudioDeviceInfo.TYPE_FM_TUNER;
+	}
+
+	static boolean isVerifiedFmRoute(final int recordingState, final Integer routedDeviceType) {
+		return recordingState == AudioRecord.RECORDSTATE_RECORDING
+				&& routedDeviceType != null
+				&& routedDeviceType == AudioDeviceInfo.TYPE_FM_TUNER;
+	}
+
+	static CaptureCandidate selectVerifiedFmCapture(
+			final int[] sources,
+			final PcmFormat pcmFormat,
+			final CaptureCandidateFactory factory,
+			final long settleTimeoutMs,
+			final long pollIntervalMs
+	) {
+		for (final int source : sources) {
+			CaptureCandidate candidate = null;
+			try {
+				candidate = factory.create(source);
+				if (candidate == null || !candidate.isInitialized() || !candidate.matchesFormat(pcmFormat)) {
+					if (candidate != null) {
+						candidate.release();
+					}
+					continue;
+				}
+				if (!candidate.setPreferredFmDevice()) {
+					logWarn("createFmAudioRecord: setPreferredDevice(FM Tuner) rejected for source=" + source, null);
+					candidate.release();
+					continue;
+				}
+				candidate.startRecording();
+				if (waitForVerifiedFmRoute(candidate, settleTimeoutMs, pollIntervalMs)) {
+					return candidate;
+				}
+				logWarn("createFmAudioRecord: routed device is not FM_TUNER for source=" + source, null);
+				try {
+					candidate.stop();
+				} catch (Throwable ignored) {
+				}
+				candidate.release();
+			} catch (Throwable t) {
+				logWarn("createFmAudioRecord: source=" + source + " failed", t);
+				if (candidate != null) {
+					candidate.release();
+				}
+			}
 		}
 		return null;
 	}
 
-	private long getRecordingSizeBytes() {
-		if (mPcmRecorder instanceof RecordService) {
-			return ((RecordService) mPcmRecorder).getCurrentSizeBytes();
+	private static boolean waitForVerifiedFmRoute(
+			final CaptureCandidate candidate,
+			final long settleTimeoutMs,
+			final long pollIntervalMs
+	) {
+		final long deadlineMs = System.currentTimeMillis() + Math.max(0L, settleTimeoutMs);
+		while (true) {
+			if (candidate.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+				return false;
+			}
+			final Integer routedType = candidate.getRoutedDeviceType();
+			if (routedType != null) {
+				return routedType == AudioDeviceInfo.TYPE_FM_TUNER;
+			}
+			final long remainingMs = deadlineMs - System.currentTimeMillis();
+			if (remainingMs <= 0L) {
+				return false;
+			}
+			try {
+				Thread.sleep(Math.min(pollIntervalMs, remainingMs));
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
 		}
-		return 0L;
 	}
 
-	/** @return Current duration based on accepted PCM samples. */
-	private long getRecordingDurationSeconds() {
-		if (mPcmRecorder instanceof RecordService) {
-			return ((RecordService) mPcmRecorder).getDurationSeconds();
+	private static void logWarn(final String message, final Throwable error) {
+		try {
+			if (error != null) {
+				Log.w(TAG, message, error);
+			} else {
+				Log.w(TAG, message);
+			}
+		} catch (RuntimeException ignored) {
+			// Host JVM tests run with unmocked android.util.Log.
 		}
-		return 0L;
+	}
+
+	@SuppressLint("MissingPermission")
+	private AudioRecord createFmAudioRecord(
+			final AudioFormat format,
+			final int bufferBytes,
+			final AudioDeviceInfo fmTuner,
+			final PcmFormat pcmFormat
+	) {
+		final int[] sources = mPolicy.getCaptureAudioSources();
+		final AudioRecord[] selected = new AudioRecord[1];
+		final CaptureCandidate winner = selectVerifiedFmCapture(
+				sources,
+				pcmFormat,
+				source -> {
+					final AudioRecord record = new AudioRecord.Builder()
+							.setAudioSource(source)
+							.setAudioFormat(format)
+							.setBufferSizeInBytes(bufferBytes)
+							.build();
+					return new CaptureCandidate() {
+						@Override
+						public boolean isInitialized() {
+							return record.getState() == AudioRecord.STATE_INITIALIZED;
+						}
+
+						@Override
+						public boolean matchesFormat(final PcmFormat expected) {
+							return expected.matches(record.getSampleRate(), record.getChannelCount());
+						}
+
+						@Override
+						public boolean setPreferredFmDevice() {
+							return record.setPreferredDevice(fmTuner);
+						}
+
+						@Override
+						public void startRecording() {
+							record.startRecording();
+							selected[0] = record;
+						}
+
+						@Override
+						public int getRecordingState() {
+							return record.getRecordingState();
+						}
+
+						@Override
+						public Integer getRoutedDeviceType() {
+							final AudioDeviceInfo routed = record.getRoutedDevice();
+							return routed != null ? routed.getType() : null;
+						}
+
+						@Override
+						public void stop() {
+							record.stop();
+						}
+
+						@Override
+						public void release() {
+							if (selected[0] == record) {
+								selected[0] = null;
+							}
+							record.release();
+						}
+					};
+				},
+				FM_ROUTE_SETTLE_TIMEOUT_MS,
+				FM_ROUTE_POLL_INTERVAL_MS
+		);
+		return winner != null ? selected[0] : null;
 	}
 
 	private void ensureRecordingPermissions() throws RecordError {
@@ -610,16 +629,5 @@ public class RoutingAudioService extends AudioService implements IAudioRecordabl
 			}
 		}
 		return null;
-	}
-
-	@SuppressLint("PrivateApi")
-	private static int resolveAudioSystemDevice(final String fieldName, final int fallbackValue) {
-		try {
-			final Class<?> audioSystemClass = Class.forName("android.media.AudioSystem");
-			return audioSystemClass.getField(fieldName).getInt(null);
-		} catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
-			Log.e(TAG, "resolveAudioSystemDevice failed for " + fieldName + ", fallback=" + fallbackValue, e);
-			return fallbackValue;
-		}
 	}
 }

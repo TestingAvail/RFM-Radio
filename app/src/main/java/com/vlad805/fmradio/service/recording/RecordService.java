@@ -1,17 +1,16 @@
 package com.vlad805.fmradio.service.recording;
 
 import android.content.Context;
-import android.content.Intent;
 import android.util.Log;
 
-import com.vlad805.fmradio.C;
-import com.vlad805.fmradio.Storage;
-import com.vlad805.fmradio.Utils;
+import androidx.annotation.Nullable;
+
 import com.vlad805.fmradio.service.fm.RecordError;
 
 import java.io.*;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Abstract recorder
@@ -42,6 +41,9 @@ public abstract class RecordService implements IFMRecorder {
      */
     private final int mSampleRate;
 
+    @Nullable
+    private final RecordingListener mListener;
+
     /**
      * State of recording
      */
@@ -51,10 +53,6 @@ public abstract class RecordService implements IFMRecorder {
      * Recordable file
      */
     private RecordingTarget mRecordingTarget = null;
-    private boolean mSubtitlesRequested;
-    private File mSubtitleFile;
-    private RdsSubtitleWriter mSubtitles;
-    private RecordingTarget mPublishedSubtitles;
 
     /**
      * Size of file in bytes
@@ -82,6 +80,9 @@ public abstract class RecordService implements IFMRecorder {
 
     /** Duration reported before the pre-roll snapshot reaches the encoder. */
     private int mInitialDurationMillis;
+    private IOException mWriteError;
+    private WaveformAccumulator mWaveform;
+    private final List<RfmMetadataEvent> mMetadataEvents = new ArrayList<>();
 
     /**
      * Constructor
@@ -91,11 +92,13 @@ public abstract class RecordService implements IFMRecorder {
     public RecordService(
             final Context context,
             final int kHz,
-            final int sampleRate
+            final int sampleRate,
+            @Nullable final RecordingListener listener
     ) {
         mContext = context;
         mKHz = kHz;
         mSampleRate = sampleRate;
+        mListener = listener;
     }
 
     /**
@@ -108,62 +111,62 @@ public abstract class RecordService implements IFMRecorder {
         mStarted = System.currentTimeMillis() - Math.max(0, initialDurationMillis);
         mInitialDurationMillis = Math.max(0, initialDurationMillis);
         mRecordedPcmSamples = 0;
-        // Keep the setting stable for the entire recording, even if preferences change.
-        mSubtitlesRequested = Storage.getPrefBoolean(mContext,
-                C.PrefKey.RECORDING_SAVE_SRT, C.PrefDefaultValue.RECORDING_SAVE_SRT);
+        mWaveform = new WaveformAccumulator(mSampleRate, 2);
+        mMetadataEvents.clear();
         createFile();
         mState = State.RECORDING;
-        updateState(C.Event.RECORD_STARTED);
+        if (mListener != null) {
+            mListener.onRecordingStarted(getDurationSeconds(), mRecordLength, getDisplayPath());
+        }
     }
 
     @Override
     public final synchronized void record(final short[] data, final int length) {
         if (mState == State.RECORDING) {
             try {
-                byte[] bufferEncoded = new byte[(int) (7200 + data.length * 2 * 1.75)];
-                int bytesEncoded = onReceivedData(data, length, bufferEncoded);
-                mBufferOutStream.write(bufferEncoded, 0, bytesEncoded);
-                mRecordLength += bytesEncoded;
+                mRecordLength += writePcm(data, length);
                 mRecordedPcmSamples += length;
+
+                if (mWaveform != null) {
+                    mWaveform.addPcm(data, length);
+                }
             } catch (IOException e) {
-                e.printStackTrace();
+                mWriteError = e;
                 mState = State.IDLE;
+                return;
             }
 
             final long now = System.currentTimeMillis();
             if (now - mLast > MIN_DELAY_PING) {
                 mLast = now;
-                updateState(C.Event.RECORD_TIME_UPDATE);
+                if (mListener != null) {
+                    mListener.onRecordingProgress(getDurationSeconds(), mRecordLength, getDisplayPath());
+                }
             }
         }
     }
 
     @Override
     public final synchronized void recordRds(final long positionMillis, final RdsSnapshot snapshot) {
-        if (mState != State.RECORDING || mSubtitles == null) {
+        if (mState != State.RECORDING || snapshot == null) {
             return;
         }
-        try {
-            mSubtitles.update(positionMillis, snapshot);
-        } catch (IOException error) {
-            Log.e("RFM-Recording", "Cannot write RDS subtitles", error);
-            discardSubtitles();
-        }
-    }
 
-    private void discardSubtitles() {
-        if (mSubtitles != null) {
-            try {
-                mSubtitles.finish(0);
-            } catch (IOException ignored) {
+        final long pos = Math.max(0L, positionMillis);
+        if (!mMetadataEvents.isEmpty()) {
+            final RfmMetadataEvent last = mMetadataEvents.get(mMetadataEvents.size() - 1);
+
+            if (last.getSnapshot().equals(snapshot)) {
+                return;
             }
-            mSubtitles = null;
+
+            if (last.getTimeMs() == pos) {
+                mMetadataEvents.set(mMetadataEvents.size() - 1, new RfmMetadataEvent(pos, snapshot));
+                return;
+            }
         }
-        if (mSubtitleFile != null) {
-            //noinspection ResultOfMethodCallIgnored
-            mSubtitleFile.delete();
-            mSubtitleFile = null;
-        }
+
+        mMetadataEvents.add(new RfmMetadataEvent(pos, snapshot));
     }
 
     /**
@@ -171,6 +174,21 @@ public abstract class RecordService implements IFMRecorder {
      */
     @Override
     public synchronized void stopRecord() {
+        finishRecording(null);
+    }
+
+    /**
+     * Finalizes the recording after an unexpected capture failure (e.g. lost FM input route).
+     * Saves any already-captured audio as a playable partial file instead of
+     * discarding them, while still reporting the interruption so the UI does not treat it as
+     * an uninterrupted success.
+     */
+    @Override
+    public synchronized void failRecord(final Throwable error) {
+        finishRecording(error != null ? error : new IOException("Recording interrupted"));
+    }
+
+    private void finishRecording(@Nullable final Throwable interruptionError) {
         if (mState == State.FINISHING || mState == State.DONE) {
             return;
         }
@@ -182,15 +200,10 @@ public abstract class RecordService implements IFMRecorder {
         // Reject further PCM data before flushing and closing the encoder.
         mState = State.FINISHING;
 
-        onFinishRecording();
-        if (mSubtitles != null) {
-            try {
-                mSubtitles.finish(mRecordedPcmSamples * 1000L / (mSampleRate * 2L));
-                mSubtitles = null;
-            } catch (IOException error) {
-                Log.e("RFM-Recording", "Cannot finish RDS subtitles", error);
-                discardSubtitles();
-            }
+        try {
+            onFinishRecording();
+        } catch (IOException e) {
+            mWriteError = e;
         }
 
         try {
@@ -199,7 +212,7 @@ public abstract class RecordService implements IFMRecorder {
                 mBufferOutStream = null;
             }
         } catch (final IOException e) {
-            e.printStackTrace();
+            mWriteError = e;
         }
 
         try {
@@ -208,83 +221,81 @@ public abstract class RecordService implements IFMRecorder {
                 mFileOutStream = null;
             }
         } catch (final IOException e) {
-            e.printStackTrace();
+            mWriteError = e;
         }
 
-        if (mRecordingTarget != null) {
-            final RecordingTarget target = mRecordingTarget;
+        final RecordingTarget target = mRecordingTarget;
+        if (mWriteError != null || (interruptionError != null && mRecordedPcmSamples == 0)) {
+            target.abort();
+            if (mListener != null) {
+                mListener.onRecordingFailed(mWriteError != null ? mWriteError : interruptionError);
+            }
+        } else {
             try {
+                target.closeQuietly();
+                embedRecordedMetadata(target);
+                mRecordLength = (int) Math.min(Integer.MAX_VALUE, target.getLength());
                 target.commit();
-                publishSubtitles(target);
-                updateCompletedState(target);
+                final RecordingResult result = buildResult(target);
+                if (mListener != null) {
+                    if (interruptionError != null) {
+                        mListener.onRecordingInterrupted(result, interruptionError);
+                    } else {
+                        mListener.onRecordingCompleted(result);
+                    }
+                }
             } catch (IOException e) {
                 e.printStackTrace();
                 target.abort();
-                updateState(C.Event.RECORD_FAILED);
+                if (mListener != null) {
+                    mListener.onRecordingFailed(e);
+                }
             }
-            target.closeQuietly();
-            discardSubtitles();
-            mRecordingTarget = null;
         }
+        target.closeQuietly();
+        mWaveform = null;
+        mMetadataEvents.clear();
+        mRecordingTarget = null;
         mState = State.DONE;
     }
 
-    /** A sidecar failure must never discard an otherwise valid audio recording. */
-    private void publishSubtitles(final RecordingTarget audio) {
-        if (mSubtitleFile == null) {
-            return;
-        }
-        RecordingTarget subtitles = null;
+    private void embedRecordedMetadata(final RecordingTarget target) {
         try {
-            subtitles = audio.createSubtitleTarget(mSubtitleFile);
-            subtitles.commit();
-            mPublishedSubtitles = subtitles;
-        } catch (IOException | RuntimeException error) {
-            Log.e("RFM-Recording", "Cannot publish RDS subtitles", error);
-            if (subtitles != null) {
-                subtitles.abort();
-            }
-        } finally {
-            if (subtitles != null) {
-                subtitles.closeQuietly();
-            }
+            final byte[] peaks = mWaveform != null
+                    ? mWaveform.finish(RfmMetadata.DEFAULT_WAVEFORM_BINS)
+                    : new byte[0];
+            final RfmMetadata metadata = new RfmMetadata(peaks, mMetadataEvents);
+            final byte[] rfmBytes = RfmMetadataCodec.encode(metadata);
+
+            embedMetadata(target, rfmBytes);
+        } catch (final IOException | RuntimeException error) {
+            Log.e("RFM-Recording", "Cannot embed RFM1 metadata", error);
         }
     }
 
     /**
-     * Send event. Also send size of file, duration and path
-     * @param event Key of event
+     * Embeds encoded {@code RFM1} metadata into the finalized temporary file before publication.
+     * Subclasses override this to write container-specific metadata.
      */
-    private void updateState(final String event) {
-        Utils.sendAppBroadcast(mContext, new Intent(event)
-                .putExtra(C.Key.SIZE, mRecordLength)
-                .putExtra(C.Key.DURATION, getDurationSeconds())
-                .putExtra(C.Key.PATH, getDisplayPath())
-        );
+    protected void embedMetadata(final RecordingTarget target, final byte[] rfmBytes) throws IOException {
     }
 
-    private void updateCompletedState(final RecordingTarget target) {
-        final Intent intent = new Intent(C.Event.RECORD_ENDED)
-                .putExtra(C.Key.SIZE, mRecordLength)
-                .putExtra(C.Key.DURATION, getDurationSeconds())
-                .putExtra(C.Key.PATH, target.getDisplayPath())
-                .putExtra(C.Key.DISPLAY_NAME, target.getDisplayName())
-                .putExtra(C.Key.SUBTITLES_REQUESTED, mSubtitlesRequested);
+    private RecordingResult buildResult(final RecordingTarget target) {
+        final String recordingUri = target.getPublishedUri() != null
+                ? target.getPublishedUri().toString()
+                : null;
+        final String recordingFilePath = recordingUri == null
+                ? target.getPublishedFilePath()
+                : null;
 
-        if (target.getPublishedUri() != null) {
-            intent.putExtra(C.Key.RECORDING_URI, target.getPublishedUri().toString());
-        } else {
-            intent.putExtra(C.Key.RECORDING_FILE_PATH, target.getPublishedFilePath());
-        }
-
-        if (mPublishedSubtitles != null) {
-            if (mPublishedSubtitles.getPublishedUri() != null) {
-                intent.putExtra(C.Key.SUBTITLE_URI, mPublishedSubtitles.getPublishedUri().toString());
-            } else {
-                intent.putExtra(C.Key.SUBTITLE_FILE_PATH, mPublishedSubtitles.getPublishedFilePath());
-            }
-        }
-        Utils.sendAppBroadcast(mContext, intent);
+        return new RecordingResult(
+                mRecordLength,
+                getDurationSeconds(),
+                target.getDisplayPath(),
+                target.getDisplayName(),
+                recordingUri,
+                recordingFilePath
+        );
     }
 
     /**
@@ -319,39 +330,19 @@ public abstract class RecordService implements IFMRecorder {
             mRecordingTarget = target;
 
             onFileCreated();
-            if (!mSubtitlesRequested) {
-                return;
-            }
-            try {
-                mSubtitleFile = File.createTempFile("rfm-rds-", ".srt", new File(mContext.getCacheDir(), "recordings"));
-                mSubtitles = new RdsSubtitleWriter(
-                        new BufferedWriter(
-                                new OutputStreamWriter(
-                                        new FileOutputStream(mSubtitleFile),
-                                        StandardCharsets.UTF_8
-                                )
-                        )
-                );
-            } catch (IOException | SecurityException error) {
-                Log.e("RFM-Recording", "Cannot create RDS subtitles", error);
-                discardSubtitles();
-            }
         } catch (RecordError e) {
-            discardSubtitles();
             if (target != null) {
                 target.abort();
             }
             mRecordingTarget = null;
             throw e;
         } catch (IllegalStateException e) {
-            discardSubtitles();
             if (target != null) {
                 target.abort();
             }
             mRecordingTarget = null;
             throw new RecordError(e.getMessage());
         } catch (IOException e) {
-            discardSubtitles();
             if (target != null) {
                 target.abort();
             }
@@ -401,18 +392,11 @@ public abstract class RecordService implements IFMRecorder {
      */
     protected abstract void onFileCreated() throws IOException;
 
-    /**
-     * Calls when AudioRecord receive new packet of data
-     * @param data New data
-     * @param length Length of data
-     * @param encoded Pointer to byte array of encoded data (output)
-     * @return Length of payload encoded array
-     * @throws IOException If happens error
-     */
-    protected abstract int onReceivedData(final short[] data, final int length, final byte[] encoded) throws IOException;
+    /** Writes interleaved stereo PCM and returns the number of output bytes written. */
+    protected abstract int writePcm(short[] data, int length) throws IOException;
 
     /**
      * Calls when recording is finished.
      */
-    protected abstract void onFinishRecording();
+    protected abstract void onFinishRecording() throws IOException;
 }

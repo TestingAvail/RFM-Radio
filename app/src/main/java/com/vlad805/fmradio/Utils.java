@@ -1,19 +1,15 @@
 package com.vlad805.fmradio;
 
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.telephony.TelephonyManager;
 import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.StringRes;
-import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.ContextCompat;
+import androidx.core.os.ConfigurationCompat;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -26,7 +22,6 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.net.UnknownHostException;
-import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -71,23 +66,62 @@ public class Utils {
 		return file.isFile() && file.canExecute();
 	}
 
-	/**
-	 *
-	 * https://github.com/termux/termux-app/blob/master/app/src/main/java/com/termux/app/TermuxInstaller.java#L179
-	 */
+	/** Match the packaged ARM executable, including a 32-bit APK on a 64-bit device. */
 	public static String determineArch() {
-		for (final String androidArch : Build.SUPPORTED_ABIS) {
-			switch (androidArch) {
-				case "arm64-v8a": {
-					return "aarch64";
-				}
+		return android.os.Process.is64Bit() ? "aarch64" : "armv7a";
+	}
 
-				case "armeabi-v7a": {
-					return "armv7a";
+	/**
+	 * Requests root access by executing {@code su -c id} without closing stdin prematurely,
+	 * falling back to interactive {@link #runAsRoot(String)} if needed.
+	 * @return true if root access was granted (exit code 0)
+	 */
+	public static boolean requestRootAccess() {
+		Process process = null;
+
+		try {
+			process = new ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start();
+			final Process runningProcess = process;
+
+			final Thread outputReader = new Thread(() -> {
+				try (
+					BufferedReader reader = new BufferedReader(
+						new InputStreamReader(runningProcess.getInputStream())
+					)
+				) {
+					String line;
+					while ((line = reader.readLine()) != null) {
+						Log.d("Shell", line);
+					}
+				} catch (final IOException ignored) {
+				}
+			}, "RootProbeOutput");
+			outputReader.setDaemon(true);
+			outputReader.start();
+
+			final long deadline = System.currentTimeMillis() + SHELL_TIMEOUT_MS;
+			while (System.currentTimeMillis() < deadline) {
+				try {
+					final int exitCode = process.exitValue();
+					outputReader.join(500L);
+					return exitCode == 0;
+				} catch (final IllegalThreadStateException ignored) {
+					Thread.sleep(50L);
 				}
 			}
+
+			Log.e("Shell", "su -c id timed out");
+			process.destroy();
+		} catch (final InterruptedException e) {
+			Thread.currentThread().interrupt();
+			if (process != null) {
+				process.destroy();
+			}
+		} catch (final IOException | SecurityException e) {
+			Log.e("Shell", "Failed to run su -c id", e);
 		}
-		throw new RuntimeException("Unable to determine arch from Build.SUPPORTED_ABIS = " + Arrays.toString(Build.SUPPORTED_ABIS));
+
+		return runAsRoot("id") == 0;
 	}
 
 	/**
@@ -189,7 +223,7 @@ public class Utils {
 	}
 
 	public static void alert(final Context context, final @StringRes int title, final @StringRes int content, final @StringRes int ok) {
-		new AlertDialog.Builder(context)
+		new com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
 				.setTitle(title)
 				.setMessage(content)
 				.setCancelable(false)
@@ -198,13 +232,10 @@ public class Utils {
 				.show();
 	}
 
-	public static void sendAppBroadcast(final Context context, final Intent intent) {
-		intent.setPackage(BuildConfig.APPLICATION_ID);
-		context.sendBroadcast(intent);
-	}
-
-	public static void registerAppReceiver(final Context context, final BroadcastReceiver receiver, final IntentFilter filter) {
-		ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+	public static final class NoInternetException extends IOException {
+		public NoInternetException() {
+			super("No Internet connection");
+		}
 	}
 
 	public interface FetchCallback {
@@ -231,7 +262,7 @@ public class Utils {
 		new Thread(() -> {
 			// Check if Internet available
 			if (!isInternetAvailable()) {
-				uiThread(() -> callback.onError(new Error("No Internet connection")));
+				uiThread(() -> callback.onError(new NoInternetException()));
 				return;
 			}
 
@@ -268,24 +299,14 @@ public class Utils {
 		new Handler(Looper.getMainLooper()).post(run);
 	}
 
-	public static String getCountryISO(final Context context) {
-		try {
-			final TelephonyManager tm = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
-			final String simCountry = tm.getSimCountryIso();
-
-			// SIM country code is available
-			if (simCountry != null && simCountry.length() == 2) {
-				return simCountry.toLowerCase(Locale.US);
-			} else if (tm.getPhoneType() != TelephonyManager.PHONE_TYPE_CDMA) { // device is not 3G (would be unreliable)
-				String networkCountry = tm.getNetworkCountryIso();
-				if (networkCountry != null && networkCountry.length() == 2) { // network country code is available
-					return networkCountry.toLowerCase(Locale.US);
-				}
-			}
-		} catch (Exception ignored) {
-		}
-
-		return null;
+	@NonNull
+	public static String getLanguageCode(@NonNull final Context context) {
+		final Locale locale = ConfigurationCompat
+				.getLocales(context.getResources().getConfiguration())
+				.get(0);
+		return (locale != null ? locale : Locale.getDefault())
+				.getLanguage()
+				.toLowerCase(Locale.US);
 	}
 
 	public static void browseUrl(final Context context, @NonNull final String url) {

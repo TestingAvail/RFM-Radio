@@ -1,8 +1,8 @@
 package com.vlad805.fmradio.service.fm;
 
-import android.content.Intent;
+import androidx.annotation.Nullable;
 
-import com.vlad805.fmradio.C;
+import java.util.Map;
 
 public final class RadioStatePatch {
     private Integer frequency;
@@ -11,9 +11,17 @@ public final class RadioStatePatch {
     private String pi;
     private String country;
     private Integer pty;
+    private String ptyn;
+    private String ct;
+    private Boolean tp;
+    private Boolean ta;
+    private String ms;
     private int[] af;
     private Boolean stereo;
     private Integer rmssi;
+    private Integer sinr;
+    // Null omits RT+, an empty map clears all fields, and empty strings clear individual fields.
+    private Map<String, String> rtPlusFields;
 
     public Integer getFrequency() {
         return frequency;
@@ -63,6 +71,51 @@ public final class RadioStatePatch {
         this.pty = pty;
     }
 
+    @Nullable
+    public String getPtyn() {
+        return ptyn;
+    }
+
+    public void setPtyn(@Nullable final String ptyn) {
+        this.ptyn = ptyn;
+    }
+
+    @Nullable
+    public String getCt() {
+        return ct;
+    }
+
+    public void setCt(@Nullable final String ct) {
+        this.ct = ct;
+    }
+
+    @Nullable
+    public Boolean getTp() {
+        return tp;
+    }
+
+    public void setTp(final boolean tp) {
+        this.tp = tp;
+    }
+
+    @Nullable
+    public Boolean getTa() {
+        return ta;
+    }
+
+    public void setTa(final boolean ta) {
+        this.ta = ta;
+    }
+
+    @Nullable
+    public String getMs() {
+        return ms;
+    }
+
+    public void setMs(@Nullable final String ms) {
+        this.ms = ms;
+    }
+
     public int[] getAf() {
         return af;
     }
@@ -87,49 +140,41 @@ public final class RadioStatePatch {
         this.rmssi = rmssi;
     }
 
-    public boolean isEmpty() {
-        return frequency == null && ps == null && rt == null && pi == null && country == null && pty == null && af == null && stereo == null && rmssi == null;
+    public Integer getSinr() {
+        return sinr;
     }
 
-    public Intent toIntent(final String action) {
-        final Intent intent = new Intent(action);
+    public void setSinr(final Integer sinr) {
+        this.sinr = sinr;
+    }
 
-        if (frequency != null) {
-            intent.putExtra(C.Key.FREQUENCY, frequency);
-        }
+    @Nullable
+    public Map<String, String> getRtPlusFields() {
+        return rtPlusFields;
+    }
 
-        if (ps != null) {
-            intent.putExtra(C.Key.PS, ps);
-        }
+    public void setRtPlusFields(final Map<String, String> fields) {
+        rtPlusFields = fields;
+    }
 
-        if (rt != null) {
-            intent.putExtra(C.Key.RT, rt);
-        }
-
-        if (pi != null) {
-            intent.putExtra(C.Key.PI, pi);
-        }
-
-        if (country != null) {
-            intent.putExtra(C.Key.COUNTRY, country);
-        }
-
-        if (pty != null) {
-            intent.putExtra(C.Key.PTY, pty);
-        }
-
-        if (af != null) {
-            intent.putExtra(C.Key.FREQUENCIES, af);
-        }
-
-        if (stereo != null) {
-            intent.putExtra(C.Key.STEREO_MODE, stereo);
-        }
-
-        if (rmssi != null) {
-            intent.putExtra(C.Key.RMSSI, rmssi);
-        }
-
-        return intent;
+    public boolean isEmpty() {
+        return (
+                frequency == null &&
+                ps == null &&
+                rt == null &&
+                pi == null &&
+                country == null &&
+                pty == null &&
+                ptyn == null &&
+                ct == null &&
+                tp == null &&
+                ta == null &&
+                ms == null &&
+                af == null &&
+                stereo == null &&
+                rmssi == null &&
+                sinr == null &&
+                rtPlusFields == null
+        );
     }
 }

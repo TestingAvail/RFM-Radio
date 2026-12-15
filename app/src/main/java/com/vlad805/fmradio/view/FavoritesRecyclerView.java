@@ -4,13 +4,15 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.view.Menu;
 import android.view.View;
-import android.widget.PopupMenu;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 import com.vlad805.fmradio.R;
+import com.vlad805.fmradio.Storage;
 import com.vlad805.fmradio.controller.FavoriteController;
-import com.vlad805.fmradio.controller.RadioController;
 import com.vlad805.fmradio.helper.EditTextDialog;
 import com.vlad805.fmradio.helper.RecyclerItemClickListener;
 import com.vlad805.fmradio.helper.Toast;
@@ -24,16 +26,22 @@ public class FavoritesRecyclerView extends RecyclerView implements RecyclerItemC
 	public static final int MENU_RENAME = 101;
 
 	protected List<FavoriteStation> mStations;
+	private GridLayoutManager mLayoutManager;
 	private FavoritePanelAdapter mAdapter;
 	private FavoriteController mController;
-	private final RadioController mRadioController;
 	private final Toast mToast;
 	private OnFavoritesChangedListener mOnFavoritesChangedListener;
+	private OnStationActionListener mOnStationActionListener;
 	private SimpleItemTouchHelperCallback mTouchHelperCallback;
 	private boolean mEditMode;
 
 	public interface OnFavoritesChangedListener {
 		void onFavoritesChanged();
+	}
+
+	public interface OnStationActionListener {
+		void onStationSelected(@NonNull FavoriteStation station);
+		void onAddCurrentStationRequested();
 	}
 
 	public FavoritesRecyclerView(final Context context) {
@@ -43,7 +51,6 @@ public class FavoritesRecyclerView extends RecyclerView implements RecyclerItemC
 	public FavoritesRecyclerView(final Context context, final AttributeSet attrs) {
 		super(context, attrs);
 
-		mRadioController = new RadioController(context);
 		mToast = Toast.create(context);
 
 		init(context);
@@ -67,9 +74,16 @@ public class FavoritesRecyclerView extends RecyclerView implements RecyclerItemC
 			mController.reload();
 		}
 
+		syncFromController();
+		notifyFavoritesChanged();
+	}
+
+	public void syncFromController() {
+		if (mController == null) {
+			return;
+		}
 		mStations = mController.getStationsInCurrentList();
 		mAdapter.setList(mStations);
-		notifyFavoritesChanged();
 	}
 
 	public void setActiveFrequency(final int frequency) {
@@ -80,12 +94,26 @@ public class FavoritesRecyclerView extends RecyclerView implements RecyclerItemC
 		mOnFavoritesChangedListener = listener;
 	}
 
+	public void setOnStationActionListener(@Nullable final OnStationActionListener listener) {
+		mOnStationActionListener = listener;
+	}
+
 	public int getStationsCount() {
 		return mStations == null ? 0 : mStations.size();
 	}
 
+	public void setColumnCount(final int columns) {
+		final int clamped = columns == 2 ? 2 : 3;
+		if (mLayoutManager != null && mLayoutManager.getSpanCount() != clamped) {
+			mLayoutManager.setSpanCount(clamped);
+		}
+	}
+
 	private void init(final Context context) {
-		setLayoutManager(new GridLayoutManager(getContext(), 2));
+		// View.isInEditMode() is for Android Studio Layout Preview, where SharedPreferences are unavailable.
+		final int columns = isInEditMode() ? 3 : Storage.get(context).getFavoritesColumns();
+		mLayoutManager = new GridLayoutManager(getContext(), columns);
+		setLayoutManager(mLayoutManager);
 
 		mAdapter = new FavoritePanelAdapter(context);
 		setAdapter(mAdapter);
@@ -106,30 +134,32 @@ public class FavoritesRecyclerView extends RecyclerView implements RecyclerItemC
 			return;
 		}
 
-		final int size = mStations.size();
-
-		if (position < size) {
+		if (position < mStations.size()) {
 			final FavoriteStation station = mStations.get(position);
-			mRadioController.setFrequency(station.getFrequency());
+			if (mOnStationActionListener != null) {
+				mOnStationActionListener.onStationSelected(station);
+			}
+		}
+	}
+
+	public void promptAddStation(final int frequencyKhz, @Nullable final String suggestedTitle) {
+		if (mEditMode || mStations == null || !isEnabled()) {
 			return;
 		}
 
-		if (position == size) {
-			mRadioController.requestForCurrentState((state, mode) -> {
-				setActiveFrequency(state.getFrequency());
-				if (hasFrequency(state.getFrequency())) {
-					mToast.text(R.string.favorite_station_already_added).show();
-					return;
-				}
-
-				new EditTextDialog(getContext(), normalizeStationTitle(state.getPs()), title -> {
-					FavoriteStation station = new FavoriteStation(state.getFrequency(), title);
-					mStations.add(station);
-					mAdapter.notifyItemInserted(position);
-					onFavoriteListUpdated();
-				}).setTitle(R.string.popup_station_create).setHint(R.string.popup_station_create_hint).open();
-			});
+		setActiveFrequency(frequencyKhz);
+		if (hasFrequency(frequencyKhz)) {
+			mToast.text(R.string.favorite_station_already_added).show();
+			return;
 		}
+
+		new EditTextDialog(getContext(), normalizeStationTitle(suggestedTitle), title -> {
+			final int insertPos = mStations.size();
+			final FavoriteStation station = new FavoriteStation(frequencyKhz, title);
+			mStations.add(station);
+			mAdapter.notifyItemInserted(insertPos);
+			onFavoriteListUpdated();
+		}).setTitle(R.string.popup_station_create).setHint(R.string.popup_station_create_hint).open();
 	}
 
 	@Override

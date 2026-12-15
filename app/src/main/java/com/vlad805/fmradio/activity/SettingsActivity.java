@@ -1,41 +1,80 @@
 package com.vlad805.fmradio.activity;
 
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.os.Bundle;
 import android.view.MenuItem;
 import android.widget.Toast;
+
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
-import com.vlad805.fmradio.C;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceScreen;
+
+import com.google.android.material.color.DynamicColors;
 import com.vlad805.fmradio.R;
-import com.vlad805.fmradio.Utils;
+import com.vlad805.fmradio.controller.EventListener;
+import com.vlad805.fmradio.controller.RadioClient;
 import com.vlad805.fmradio.fragments.PreferencesFragment;
 
-public class SettingsActivity extends AppCompatActivity {
+public class SettingsActivity extends AppCompatActivity
+		implements PreferenceFragmentCompat.OnPreferenceStartScreenCallback {
+	private RadioClient mRadioClient;
+
+	private final EventListener mEventListener = new EventListener() {
+		@Override
+		public void onInvalidAntennaError() {
+			Toast.makeText(SettingsActivity.this, R.string.pref_tuner_antenna_error, Toast.LENGTH_SHORT).show();
+		}
+	};
+
 	@Override
 	protected void onCreate(final Bundle savedInstanceState) {
+		DynamicColors.applyToActivityIfAvailable(this);
 		super.onCreate(savedInstanceState);
 		setContentView(R.layout.settings_activity);
 		setSupportActionBar(findViewById(R.id.settings_toolbar));
-		getSupportFragmentManager()
-				.beginTransaction()
-				.replace(R.id.settings, new PreferencesFragment())
-				.commit();
+		if (savedInstanceState == null) {
+			getSupportFragmentManager()
+					.beginTransaction()
+					.replace(R.id.settings, new PreferencesFragment())
+					.commit();
+		}
 
 		final ActionBar ab = getSupportActionBar();
 
 		if (ab != null) {
 			ab.setDisplayHomeAsUpEnabled(true);
 		}
+
+		mRadioClient = new RadioClient(this, null, mEventListener);
+	}
+
+	@Override
+	public boolean onPreferenceStartScreen(
+			final PreferenceFragmentCompat caller,
+			final PreferenceScreen pref
+	) {
+		final Bundle args = new Bundle();
+		args.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, pref.getKey());
+		final PreferencesFragment fragment = new PreferencesFragment();
+		fragment.setArguments(args);
+
+		getSupportFragmentManager()
+				.beginTransaction()
+				.setReorderingAllowed(true)
+				.replace(R.id.settings, fragment)
+				.addToBackStack(pref.getKey())
+				.commit();
+		return true;
 	}
 
 	@Override
 	public boolean onOptionsItemSelected(final MenuItem item) {
 		if (item.getItemId() == android.R.id.home) {
-			finish();
+			if (getSupportFragmentManager().getBackStackEntryCount() > 0) {
+				getSupportFragmentManager().popBackStack();
+			} else {
+				finish();
+			}
 			return true;
 		}
 
@@ -43,37 +82,18 @@ public class SettingsActivity extends AppCompatActivity {
 	}
 
 	@Override
-	protected void onResume() {
-		super.onResume();
-
-		final IntentFilter filter = new IntentFilter();
-		filter.addAction(C.Event.ERROR_INVALID_ANTENNA);
-
-		Utils.registerAppReceiver(this, mEventListener, filter);
+	protected void onStart() {
+		super.onStart();
+		if (mRadioClient != null) {
+			mRadioClient.connect();
+		}
 	}
 
 	@Override
-	protected void onPause() {
-		super.onPause();
-
-		unregisterReceiver(mEventListener);
-	}
-
-	private final BroadcastReceiver mEventListener = new BroadcastReceiver() {
-		@Override
-		public void onReceive(final Context context, final Intent intent) {
-			final String action = intent.getAction();
-
-			if (action == null) {
-				return;
-			}
-
-			switch (action) {
-				case C.Event.ERROR_INVALID_ANTENNA: {
-					Toast.makeText(SettingsActivity.this, R.string.pref_tuner_antenna_error, Toast.LENGTH_SHORT).show();
-					break;
-				}
-			}
+	protected void onStop() {
+		if (mRadioClient != null) {
+			mRadioClient.disconnect();
 		}
-	};
+		super.onStop();
+	}
 }

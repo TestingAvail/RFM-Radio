@@ -6,8 +6,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import androidx.annotation.Nullable;
 import com.vlad805.fmradio.C;
-import com.vlad805.fmradio.R;
 import com.vlad805.fmradio.Storage;
 import com.vlad805.fmradio.helper.RecordSchemaHelper;
 import com.vlad805.fmradio.service.fm.RecordError;
@@ -21,18 +21,45 @@ public final class RecordingStorage {
 
     private RecordingStorage() {}
 
-    /** Android 10 needs direct file access only when saving the SRT companion. */
+    /** Android 9 and older need direct file access to write recordings into Music. */
     public static boolean requiresStoragePermission(final Context context) {
-        return (
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || (
-                        Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
-                        Storage.getPrefBoolean(
-                                context,
-                                C.PrefKey.RECORDING_SAVE_SRT,
-                                C.PrefDefaultValue.RECORDING_SAVE_SRT
-                        )
-                )
-        );
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q;
+    }
+
+    /** Formats a live preview of the published recording path using the same sanitization rules as recording. */
+    @Nullable
+    public static String formatDisplayPathPreview(
+            final String directoryTemplate,
+            final String filenameTemplate,
+            final int kHz,
+            final int format
+    ) {
+        final String extension;
+        switch (format) {
+            case C.RecordFormat.MP3_128:
+            case C.RecordFormat.MP3_192:
+                extension = "mp3";
+                break;
+            case C.RecordFormat.OPUS_96:
+                extension = "opus";
+                break;
+            case C.RecordFormat.WAV:
+            default:
+                extension = "wav";
+                break;
+        }
+
+        try {
+            final String relativeDirectory = sanitizeRelativeDirectory(
+                    RecordSchemaHelper.prepareString(directoryTemplate != null ? directoryTemplate : "", kHz)
+            );
+            final String displayName = sanitizeFilename(
+                    RecordSchemaHelper.prepareString(filenameTemplate != null ? filenameTemplate : "", kHz)
+            ) + "." + extension;
+            return buildDisplayPath(relativeDirectory, displayName);
+        } catch (final RecordError ignored) {
+            return null;
+        }
     }
 
     public static RecordingTarget create(
@@ -41,20 +68,13 @@ public final class RecordingStorage {
             final String extension,
             final String mimeType
     ) throws RecordError {
+        final Storage storage = Storage.get(context);
         final String relativeDirectory = sanitizeRelativeDirectory(RecordSchemaHelper.prepareString(
-                Storage.getPrefString(
-                        context,
-                        C.PrefKey.RECORDING_DIRECTORY,
-                        context.getString(R.string.pref_recording_path_value)
-                ),
+                storage.getRecordingDirectory(),
                 kHz
         ));
         final String displayName = sanitizeFilename(RecordSchemaHelper.prepareString(
-                Storage.getPrefString(
-                        context,
-                        C.PrefKey.RECORDING_FILENAME,
-                        context.getString(R.string.pref_recording_name_value)
-                ),
+                storage.getRecordingFilename(),
                 kHz
         )) + "." + extension;
 
@@ -137,11 +157,6 @@ public final class RecordingStorage {
         } catch (final SecurityException e) {
             throw new IOException("Recording cannot be deleted", e);
         }
-    }
-
-    static String subtitleName(final String audioName) {
-        final int dot = audioName.lastIndexOf('.');
-        return (dot > 0 ? audioName.substring(0, dot) : audioName) + ".srt";
     }
 
     static boolean isFileInsideDirectory(final File directory, final File file) throws IOException {

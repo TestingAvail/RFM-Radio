@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - feature/rtc6226-oirt-band-upstream
 
 permissions:
   contents: read
@@ -25,10 +26,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install dependencies
+      - name: Set up Rust toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y cmake g++ make libgtest-dev
+          rustc --version
+          cargo --version
 
-      - name: Run native tests
+      - name: Cache Cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: cargo-${{ runner.os }}-${{ hashFiles('fmbin-rs/Cargo.lock') }}
+
+      - name: Check Rust formatting
+        working-directory: fmbin-rs
+        run: cargo fmt --check
+
+      - name: Run Rust native tests and Clippy
         run: make test-native

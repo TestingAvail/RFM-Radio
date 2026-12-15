@@ -10,7 +10,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationManagerCompat;
 
-import com.vlad805.fmradio.C;
+import com.google.android.material.color.DynamicColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.vlad805.fmradio.R;
 import com.vlad805.fmradio.service.recording.RecordingStorage;
 
@@ -29,9 +30,7 @@ public final class RecordingDeleteActivity extends AppCompatActivity {
             final String uri,
             final String filePath,
             final String displayName,
-            final String notificationTag,
-            final String subtitleUri,
-            final String subtitlePath
+            final String notificationTag
     ) {
         final String identity = uri != null ? uri : filePath;
         return new Intent(context, RecordingDeleteActivity.class)
@@ -39,13 +38,12 @@ public final class RecordingDeleteActivity extends AppCompatActivity {
                 .putExtra(EXTRA_URI, uri)
                 .putExtra(EXTRA_FILE_PATH, filePath)
                 .putExtra(EXTRA_DISPLAY_NAME, displayName)
-                .putExtra(EXTRA_NOTIFICATION_TAG, notificationTag)
-                .putExtra(C.Key.SUBTITLE_URI, subtitleUri)
-                .putExtra(C.Key.SUBTITLE_FILE_PATH, subtitlePath);
+                .putExtra(EXTRA_NOTIFICATION_TAG, notificationTag);
     }
 
     @Override
     protected void onCreate(final Bundle savedInstanceState) {
+        DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(savedInstanceState);
 
         final Intent intent = getIntent();
@@ -63,22 +61,13 @@ public final class RecordingDeleteActivity extends AppCompatActivity {
             return;
         }
 
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.record_delete_title)
                 .setMessage(getString(R.string.record_delete_confirm, displayName))
                 .setPositiveButton(R.string.record_delete_action, (ignored, button) -> {
                     try {
                         if (!RecordingStorage.deletePublished(this, uri, filePath)) {
                             throw new IOException("Recording was not deleted");
-                        }
-
-                        final String subtitleUri = intent.getStringExtra(C.Key.SUBTITLE_URI);
-                        final String subtitlePath = intent.getStringExtra(C.Key.SUBTITLE_FILE_PATH);
-
-                        if (subtitleUri != null || subtitlePath != null) {
-                            if (!RecordingStorage.deletePublished(this, subtitleUri, subtitlePath)) {
-                                throw new IOException("RDS subtitles were not deleted");
-                            }
                         }
 
                         NotificationManagerCompat.from(this).cancel(notificationTag, NOTIFICATION_ID);
@@ -89,7 +78,6 @@ public final class RecordingDeleteActivity extends AppCompatActivity {
                     finish();
                 })
                 .setNegativeButton(android.R.string.cancel, (ignored, button) -> finish())
-                .setIcon(android.R.drawable.ic_dialog_alert)
                 .setOnCancelListener(ignored -> finish())
                 .create();
 

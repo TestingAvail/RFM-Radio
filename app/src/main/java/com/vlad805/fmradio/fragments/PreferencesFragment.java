@@ -1,32 +1,71 @@
 package com.vlad805.fmradio.fragments;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
-import android.util.SparseArray;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import android.widget.Toast;
-import androidx.annotation.DrawableRes;
-import androidx.annotation.StringRes;
-import androidx.appcompat.app.AlertDialog;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.ActionBar;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
-import androidx.preference.*;
-import com.vlad805.fmradio.*;
+import androidx.core.graphics.ColorUtils;
+import androidx.core.os.LocaleListCompat;
+import androidx.preference.EditTextPreference;
+import androidx.preference.ListPreference;
+import androidx.preference.Preference;
+import androidx.preference.PreferenceCategory;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceGroupAdapter;
+import androidx.preference.PreferenceScreen;
+import androidx.preference.PreferenceViewHolder;
+import androidx.preference.SwitchPreferenceCompat;
+import androidx.preference.TwoStatePreference;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.shape.CornerFamily;
+import com.google.android.material.shape.MaterialShapeDrawable;
+import com.google.android.material.shape.ShapeAppearanceModel;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.transition.MaterialSharedAxis;
+import com.vlad805.fmradio.BuildConfig;
 import com.vlad805.fmradio.R;
+import com.vlad805.fmradio.RFMApplication;
+import com.vlad805.fmradio.Storage;
+import com.vlad805.fmradio.Utils;
+import com.vlad805.fmradio.activity.AboutActivity;
+import com.vlad805.fmradio.enums.AppTheme;
+import com.vlad805.fmradio.enums.TunerDriver;
 import com.vlad805.fmradio.helper.ProgressDialog;
-import com.vlad805.fmradio.preferences.Vars;
-import net.grandcentrix.tray.AppPreferences;
+import com.vlad805.fmradio.helper.TunerDriverDetector;
+import com.vlad805.fmradio.preferences.BandUtils;
+import com.vlad805.fmradio.preferences.DescriptionPreference;
+import com.vlad805.fmradio.preferences.RecordingPathInfoPreference;
+import com.vlad805.fmradio.service.recording.RecordingStorage;
+
 import org.json.JSONObject;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-import static com.vlad805.fmradio.Utils.*;
+import static com.vlad805.fmradio.Utils.fetch;
 
 /**
  * vlad805 (c) 2020
@@ -34,233 +73,479 @@ import static com.vlad805.fmradio.Utils.*;
 public class PreferencesFragment extends PreferenceFragmentCompat implements Preference.OnPreferenceClickListener {
 	/** Permission request used when enabling continuous FM capture. */
 	private static final int REQUEST_RECORD_AUDIO_FOR_PRE_ROLL = 1001;
+	private static final String KEY_ABOUT = "pref_about";
+	private static final String KEY_INFO_VERSION = "pref_info_version";
+	private static final String KEY_APP_LANGUAGE = "app_language";
+	private static final String LANGUAGE_SYSTEM = "system";
+	private static final String KEY_RECORDING_PATH_DESCRIPTION = "recording_path_description";
+	private static final int PREVIEW_FREQUENCY_KHZ = 103400;
 
 	private ProgressDialog mProgress;
-	private AppPreferences mPreferences;
 
 	@Override
 	public void onCreatePreferences(final Bundle savedInstanceState, final String rootKey) {
+		setExitTransition(new MaterialSharedAxis(MaterialSharedAxis.X, true));
+		setReenterTransition(new MaterialSharedAxis(MaterialSharedAxis.X, false));
+		if (rootKey != null) {
+			setEnterTransition(new MaterialSharedAxis(MaterialSharedAxis.X, true));
+			setReturnTransition(new MaterialSharedAxis(MaterialSharedAxis.X, false));
+		}
+
 		final Context context = requireContext();
-		mPreferences = new AppPreferences(context);
+		final Storage storage = Storage.get(context);
+		final TunerDriver driver = TunerDriverDetector.getTunerDriver(context);
 
-		final PreferenceScreen screen = getPreferenceManager().createPreferenceScreen(context);
-
-		makeTunerCategoryPreferences(context, screen);
-		makeRdsCategoryPreferences(context, screen);
-		makeRecordingCategoryPreferences(context, screen);
-		makeApplicationCategoryPreferences(context, screen);
-		makeNotificationsCategoryPreferences(context, screen);
-		makeInfoCategoryPreferences(context, screen);
-
-		setPreferenceScreen(screen);
-
-
-	}
-
-	private PreferenceCategory makeCategory(final Context context, final @StringRes int title, final String key) {
-		final PreferenceCategory category = new PreferenceCategory(context);
-		category.setKey(key);
-		category.setTitle(title);
-		return category;
-	}
-
-	private void populatePreference(final Preference pref, final String key, final @StringRes int title, final @DrawableRes int icon) {
-		pref.setKey(key);
-		pref.setTitle(title);
-
-		if (pref instanceof DialogPreference) {
-			((DialogPreference) pref).setDialogTitle(title);
+		if (
+				driver.hasKnownCapabilities() &&
+				!driver.supportsJapanWide() &&
+				storage.getRegion() == BandUtils.BAND_JAPAN_WIDE
+		) {
+			storage.setRegion(BandUtils.BAND_JAPAN_STANDARD);
 		}
 
-		if (icon != 0) {
-			pref.setIcon(icon);
+		setPreferencesFromResource(R.xml.preferences, rootKey);
+
+		configureBackendCapabilities(driver);
+		configureInteractivePreferences(driver);
+	}
+
+	@Override
+	public void onStart() {
+		super.onStart();
+		if (getActivity() instanceof AppCompatActivity) {
+			final ActionBar ab = ((AppCompatActivity) getActivity()).getSupportActionBar();
+			if (ab != null) {
+				final CharSequence title = getPreferenceScreen() != null ? getPreferenceScreen().getTitle() : null;
+				ab.setTitle(title != null && title.length() > 0 ? title : getString(R.string.pref_activity_title));
+			}
 		}
 	}
 
-	private void makeTunerCategoryPreferences(final Context context, final PreferenceScreen screen) {
-		final PreferenceCategory category = makeCategory(context, R.string.pref_header_tuner, "tuner");
-		screen.addPreference(category);
+	@Override
+	public void onResume() {
+		super.onResume();
 
-		final ListPreference region = new ListPreference(context);
-		populatePreference(region, C.PrefKey.TUNER_REGION, R.string.pref_tuner_region, R.drawable.ic_band);
-		region.setDefaultValue(String.valueOf(C.PrefDefaultValue.TUNER_REGION));
-		setListProviderAndEntries(region, Vars.sTunerRegions);
-		region.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.TUNER_REGION, Utils.parseInt((String) newValue));
-			return true;
-		});
-		category.addPreference(region);
+		final ListPreference language = findPreference(KEY_APP_LANGUAGE);
 
-
-		final ListPreference spacing = new ListPreference(context);
-		populatePreference(spacing, C.PrefKey.TUNER_SPACING, R.string.pref_tuner_spacing, R.drawable.ic_step_freq);
-		spacing.setDefaultValue(String.valueOf(C.PrefDefaultValue.TUNER_SPACING));
-		setListProviderAndEntries(spacing, Vars.sTunerSpacing);
-		spacing.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.TUNER_SPACING, Utils.parseInt((String) newValue));
-			return true;
-		});
-		category.addPreference(spacing);
-
-
-		final SwitchPreference stereo = new SwitchPreference(context);
-		populatePreference(stereo, C.PrefKey.TUNER_STEREO, R.string.pref_tuner_stereo, 0);
-		stereo.setDefaultValue(C.PrefDefaultValue.TUNER_STEREO);
-		stereo.setSummaryOn(R.string.pref_tuner_stereo_on);
-		stereo.setSummaryOff(R.string.pref_tuner_stereo_off);
-		stereo.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.TUNER_STEREO, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(stereo);
-
-		final SwitchPreference softMute = new SwitchPreference(context);
-		populatePreference(softMute, C.PrefKey.TUNER_SOFT_MUTE, R.string.pref_tuner_soft_mute, 0);
-		softMute.setDefaultValue(C.PrefDefaultValue.TUNER_SOFT_MUTE);
-		softMute.setSummaryOn(R.string.pref_tuner_soft_mute_on);
-		softMute.setSummaryOff(R.string.pref_tuner_soft_mute_off);
-		softMute.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.TUNER_SOFT_MUTE, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(softMute);
-
-
-		final EditTextPreference antenna = new EditTextPreference(context);
-		populatePreference(antenna, C.PrefKey.TUNER_ANTENNA, R.string.pref_tuner_antenna, R.drawable.ic_antenna);
-		antenna.setDefaultValue(String.valueOf(C.PrefDefaultValue.TUNER_ANTENNA));
-		setEditTextMessageAndProvider(antenna, InputType.TYPE_CLASS_NUMBER);
-		antenna.setDialogMessage(R.string.pref_tuner_antenna_message);
-		antenna.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.TUNER_ANTENNA, Utils.parseInt((String) newValue));
-			return true;
-		});
-		category.addPreference(antenna);
-
-
-		final SwitchPreference power = new SwitchPreference(context);
-		populatePreference(power, C.PrefKey.TUNER_POWER_MODE, R.string.pref_tuner_power_mode, R.drawable.ic_power);
-		power.setDefaultValue(C.PrefDefaultValue.TUNER_POWER_MODE);
-		power.setSummaryOn(R.string.pref_tuner_power_mode_low);
-		power.setSummaryOff(R.string.pref_tuner_power_mode_normal);
-		power.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.TUNER_POWER_MODE, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(power);
+		if (language != null) {
+			language.setValue(resolveCurrentLanguageValue(language));
+		}
 	}
 
-	private void makeRdsCategoryPreferences(final Context context, final PreferenceScreen screen) {
-		final PreferenceCategory category = makeCategory(context, R.string.pref_header_rds, "rds");
-		screen.addPreference(category);
+	@Override
+	public void onViewCreated(@NonNull final View view, @Nullable final Bundle savedInstanceState) {
+		super.onViewCreated(view, savedInstanceState);
 
-		final Preference description = new Preference(context);
-		description.setKey("tuner_rds_description");
-		description.setSummary(R.string.pref_tuner_rds_description);
-		description.setEnabled(false);
-		category.addPreference(description);
+		setDivider(null);
+		setDividerHeight(0);
 
-		final SwitchPreference autoAf = new SwitchPreference(context);
-		populatePreference(autoAf, C.PrefKey.RDS_AUTO_AF, R.string.pref_tuner_rds_auto_af, R.drawable.ic_rds);
-		autoAf.setDefaultValue(C.PrefDefaultValue.RDS_AUTO_AF);
-		autoAf.setSummaryOn(R.string.pref_tuner_rds_auto_afenabled);
-		autoAf.setSummaryOff(R.string.pref_tuner_rds_auto_af_disabled);
-		autoAf.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.RDS_AUTO_AF, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(autoAf);
+		final RecyclerView listView = getListView();
+		listView.setTransitionGroup(true);
+		final float density = getResources().getDisplayMetrics().density;
+		final int topPad = Math.round(8f * density);
+		final int bottomPad = Math.round(16f * density);
+		listView.setPadding(listView.getPaddingLeft(), topPad, listView.getPaddingRight(), bottomPad);
+		listView.setClipToPadding(false);
+		listView.addItemDecoration(new GroupedCardDividerDecoration(requireContext()));
 	}
 
-	private void makeRecordingCategoryPreferences(final Context context, final PreferenceScreen screen) {
-		final PreferenceCategory category = makeCategory(context, R.string.pref_header_recording, "recording");
-		screen.addPreference(category);
+	@NonNull
+	@Override
+	@SuppressLint("RestrictedApi")
+	protected RecyclerView.Adapter onCreateAdapter(@NonNull final PreferenceScreen preferenceScreen) {
+		return new GroupedPreferenceAdapter(preferenceScreen);
+	}
 
-		final EditTextPreference directory = new EditTextPreference(context);
-		populatePreference(directory, C.PrefKey.RECORDING_DIRECTORY, R.string.pref_recording_path_title, R.drawable.ic_directory);
-		directory.setDefaultValue(getString(R.string.pref_recording_path_value));
-		directory.setDialogMessage(R.string.pref_recording_path_name_description);
-		setEditTextMessageAndProvider(directory, InputType.TYPE_CLASS_TEXT);
-		directory.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.RECORDING_DIRECTORY, (String) newValue);
-			return true;
-		});
-		category.addPreference(directory);
+	private static boolean isCardItem(@Nullable final Preference preference) {
+		return preference != null
+				&& !(preference instanceof PreferenceCategory)
+				&& !(preference instanceof DescriptionPreference);
+	}
 
-		final EditTextPreference filename = new EditTextPreference(context);
-		populatePreference(filename, C.PrefKey.RECORDING_FILENAME, R.string.pref_recording_name_title, R.drawable.ic_file_music);
-		filename.setDefaultValue(getString(R.string.pref_recording_name_value));
-		filename.setDialogMessage(R.string.pref_recording_path_name_description);
-		setEditTextMessageAndProvider(filename, InputType.TYPE_CLASS_TEXT);
-		filename.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.RECORDING_FILENAME, (String) newValue);
-			return true;
-		});
-		category.addPreference(filename);
+	@SuppressLint("RestrictedApi")
+	private static final class GroupedPreferenceAdapter extends PreferenceGroupAdapter {
+		GroupedPreferenceAdapter(@NonNull final PreferenceScreen screen) {
+			super(screen);
+		}
 
-		final ListPreference format = new ListPreference(context);
-		populatePreference(format, C.PrefKey.RECORDING_FORMAT, R.string.pref_recording_format_title, R.drawable.ic_recording_format);
-		format.setDefaultValue(String.valueOf(C.PrefDefaultValue.RECORDING_FORMAT));
-		setListProviderAndEntries(
-				format,
-				new int[]{C.RecordFormat.WAV, C.RecordFormat.MP3_128, C.RecordFormat.MP3_192},
-				new String[]{
-						getString(R.string.pref_recording_format_wav),
-						getString(R.string.pref_recording_format_mp3_128),
-						getString(R.string.pref_recording_format_mp3_192)
+		@Override
+		public void onBindViewHolder(@NonNull final PreferenceViewHolder holder, final int position) {
+			super.onBindViewHolder(holder, position);
+
+			final Preference item = getItem(position);
+			final View view = holder.itemView;
+			final float density = view.getResources().getDisplayMetrics().density;
+			final ViewGroup.LayoutParams rawParams = view.getLayoutParams();
+			final ViewGroup.MarginLayoutParams params = rawParams instanceof ViewGroup.MarginLayoutParams
+					? (ViewGroup.MarginLayoutParams) rawParams
+					: null;
+
+			if (!isCardItem(item)) {
+				view.setBackground(null);
+				if (params != null) {
+					params.setMargins(0, 0, 0, 0);
+					view.setLayoutParams(params);
 				}
-		);
-		format.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.RECORDING_FORMAT, Utils.parseInt((String) newValue));
-			return true;
-		});
-		category.addPreference(format);
-
-		final SwitchPreferenceCompat saveSrt = new SwitchPreferenceCompat(context);
-		populatePreference(saveSrt, C.PrefKey.RECORDING_SAVE_SRT, R.string.pref_recording_save_srt, R.drawable.ic_rds);
-		saveSrt.setDefaultValue(C.PrefDefaultValue.RECORDING_SAVE_SRT);
-		saveSrt.setSummary(R.string.pref_recording_save_srt_summary);
-		saveSrt.setOnPreferenceChangeListener((preference, newValue) -> {
-			mPreferences.put(C.PrefKey.RECORDING_SAVE_SRT, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(saveSrt);
-
-		final SwitchPreferenceCompat savePast = new SwitchPreferenceCompat(context);
-		populatePreference(savePast, C.PrefKey.RECORDING_SAVE_PAST, R.string.pref_recording_save_past, R.drawable.ic_record_on);
-		savePast.setDefaultValue(C.PrefDefaultValue.RECORDING_SAVE_PAST);
-		savePast.setSummary(R.string.pref_recording_save_past_summary);
-		savePast.setOnPreferenceChangeListener((preference, newValue) -> {
-			if (!(boolean) newValue) {
-				mPreferences.put(C.PrefKey.RECORDING_SAVE_PAST, false);
-				return true;
+				return;
 			}
 
-			new AlertDialog.Builder(requireContext())
-					.setTitle(R.string.pref_recording_save_past_warning_title)
-					.setMessage(R.string.pref_recording_save_past_warning_message)
-					.setNegativeButton(android.R.string.cancel, null)
-					.setPositiveButton(android.R.string.ok, (dialog, which) -> enablePreRoll(savePast))
-					.show();
-			return false;
-		});
-		category.addPreference(savePast);
+			final boolean prevIsCard = position > 0 && isCardItem(getItem(position - 1));
+			final boolean nextIsCard = position + 1 < getItemCount() && isCardItem(getItem(position + 1));
 
-		final SwitchPreferenceCompat notify = new SwitchPreferenceCompat(context);
-		populatePreference(notify, C.PrefKey.RECORDING_SHOW_NOTIFY, R.string.pref_recording_show_notify, R.drawable.ic_info);
-		notify.setDefaultValue(C.PrefDefaultValue.RECORDING_SHOW_NOTIFY);
-		notify.setSummary(R.string.pref_recording_show_notify_summary);
-		notify.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.RECORDING_SHOW_NOTIFY, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(notify);
+			final float radius = 16f * density;
+			final float topRadius = prevIsCard ? 0f : radius;
+			final float bottomRadius = nextIsCard ? 0f : radius;
+
+			final ShapeAppearanceModel shape = ShapeAppearanceModel.builder()
+					.setTopLeftCorner(CornerFamily.ROUNDED, topRadius)
+					.setTopRightCorner(CornerFamily.ROUNDED, topRadius)
+					.setBottomLeftCorner(CornerFamily.ROUNDED, bottomRadius)
+					.setBottomRightCorner(CornerFamily.ROUNDED, bottomRadius)
+					.build();
+
+			final int surfaceColor = MaterialColors.getColor(
+					view,
+					com.google.android.material.R.attr.colorSurfaceContainer
+			);
+			final int rippleColor = MaterialColors.getColor(
+					view,
+					androidx.appcompat.R.attr.colorControlHighlight
+			);
+
+			final MaterialShapeDrawable background = new MaterialShapeDrawable(shape);
+			background.setFillColor(ColorStateList.valueOf(surfaceColor));
+
+			final MaterialShapeDrawable mask = new MaterialShapeDrawable(shape);
+			mask.setFillColor(ColorStateList.valueOf(0xFFFFFFFF));
+
+			view.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), background, mask));
+
+			if (params != null) {
+				final int horizontalMargin = Math.round(16f * density);
+				final int topMargin = prevIsCard ? 0 : Math.round(4f * density);
+				final int bottomMargin = nextIsCard ? 0 : Math.round(8f * density);
+				params.setMargins(horizontalMargin, topMargin, horizontalMargin, bottomMargin);
+				view.setLayoutParams(params);
+			}
+		}
+	}
+
+	@SuppressLint("RestrictedApi")
+	private static final class GroupedCardDividerDecoration extends RecyclerView.ItemDecoration {
+		private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+		private final float mHeightPx;
+
+		GroupedCardDividerDecoration(@NonNull final Context context) {
+			final float density = context.getResources().getDisplayMetrics().density;
+			mHeightPx = Math.max(1f, density);
+			final int outlineColor = MaterialColors.getColor(
+					context,
+					com.google.android.material.R.attr.colorOutlineVariant,
+					0x33888888
+			);
+			mPaint.setColor(ColorUtils.setAlphaComponent(outlineColor, 0x66));
+		}
+
+		@Override
+		public void onDrawOver(
+				@NonNull final Canvas canvas,
+				@NonNull final RecyclerView parent,
+				@NonNull final RecyclerView.State state
+		) {
+			final RecyclerView.Adapter<?> rawAdapter = parent.getAdapter();
+			if (!(rawAdapter instanceof PreferenceGroupAdapter)) {
+				return;
+			}
+			final PreferenceGroupAdapter adapter = (PreferenceGroupAdapter) rawAdapter;
+
+			final int childCount = parent.getChildCount();
+			for (int i = 0; i < childCount; i++) {
+				final View child = parent.getChildAt(i);
+				final int position = parent.getChildAdapterPosition(child);
+				if (position == RecyclerView.NO_POSITION || position + 1 >= adapter.getItemCount()) {
+					continue;
+				}
+				if (!isCardItem(adapter.getItem(position)) || !isCardItem(adapter.getItem(position + 1))) {
+					continue;
+				}
+
+				final float left = child.getLeft();
+				final float right = child.getRight();
+				final float bottom = child.getBottom() + child.getTranslationY();
+				canvas.drawRect(left, bottom - mHeightPx, right, bottom, mPaint);
+			}
+		}
+	}
+
+	@Override
+	public void onDisplayPreferenceDialog(@NonNull final Preference preference) {
+		if (preference instanceof ListPreference) {
+			final ListPreference listPref = (ListPreference) preference;
+			final CharSequence[] entries = listPref.getEntries();
+			final CharSequence[] entryValues = listPref.getEntryValues();
+			final int checkedIndex = listPref.findIndexOfValue(listPref.getValue());
+
+			new MaterialAlertDialogBuilder(requireContext())
+					.setTitle(listPref.getDialogTitle() != null ? listPref.getDialogTitle() : listPref.getTitle())
+					.setSingleChoiceItems(entries, checkedIndex, (dialog, which) -> {
+						if (which >= 0 && entryValues != null && which < entryValues.length) {
+							final String value = entryValues[which].toString();
+							if (listPref.callChangeListener(value)) {
+								listPref.setValue(value);
+							}
+						}
+						dialog.dismiss();
+					})
+					.setNegativeButton(android.R.string.cancel, null)
+					.show();
+			return;
+		}
+
+		if (preference instanceof EditTextPreference) {
+			final EditTextPreference editPref = (EditTextPreference) preference;
+			final View content = LayoutInflater.from(requireContext()).inflate(R.layout.pref_dialog_edittext, null);
+			final TextView messageView = content.findViewById(R.id.pref_dialog_message);
+			final TextInputEditText editText = content.findViewById(R.id.pref_dialog_edit);
+
+			if (editPref.getDialogMessage() != null) {
+				messageView.setText(editPref.getDialogMessage());
+				messageView.setVisibility(View.VISIBLE);
+			}
+
+			editText.setInputType(InputType.TYPE_CLASS_TEXT);
+			if (editPref.getText() != null) {
+				editText.setText(editPref.getText());
+				editText.setSelection(editPref.getText().length());
+			}
+
+			new MaterialAlertDialogBuilder(requireContext())
+					.setTitle(editPref.getDialogTitle() != null ? editPref.getDialogTitle() : editPref.getTitle())
+					.setView(content)
+					.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(android.R.string.ok, (dialog, which) -> {
+						final String value = editText.getText() != null ? editText.getText().toString() : "";
+						if (editPref.callChangeListener(value)) {
+							editPref.setText(value);
+						}
+					})
+					.show();
+			return;
+		}
+
+		super.onDisplayPreferenceDialog(preference);
+	}
+
+	private void configureBackendCapabilities(final TunerDriver driver) {
+		if (!driver.hasKnownCapabilities()) {
+			return;
+		}
+
+		final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
+		if (region != null && driver.supportsOirtBand()) {
+			region.setEntries(R.array.pref_tuner_region_entries_oirt);
+			region.setEntryValues(R.array.pref_tuner_region_values_oirt);
+		}
+		if (!driver.supportsJapanWide()) {
+			if (region != null) {
+				region.setEntries(R.array.pref_tuner_region_entries_narrow_japan);
+				region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan);
+				if (String.valueOf(BandUtils.BAND_JAPAN_WIDE).equals(region.getValue())) {
+					region.setValue(String.valueOf(BandUtils.BAND_JAPAN_STANDARD));
+				}
+			}
+		}
+		if (region != null && !driver.supportsOirtBand()
+				&& String.valueOf(BandUtils.BAND_OIRT).equals(region.getValue())) {
+			region.setValue(String.valueOf(BandUtils.BAND_EUROPE));
+		}
+
+		if (!driver.supportsSoftMute()) {
+			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_SOFT_MUTE));
+		}
+
+		if (!driver.supportsNotchFilter()) {
+			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_NOTCH_FILTER));
+		}
+
+		if (!driver.supportsAntenna()) {
+			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_ANTENNA));
+		}
+
+		if (!driver.supportsAutoAf()) {
+			disableUnsupportedPreference(findPreference(Storage.Key.RDS_AUTO_AF));
+		}
+	}
+
+	private void configureInteractivePreferences(final TunerDriver driver) {
+		final RecordingPathInfoPreference recordingPathInfo = findPreference(KEY_RECORDING_PATH_DESCRIPTION);
+		final EditTextPreference recordingDirectory = findPreference(Storage.Key.RECORDING_DIRECTORY);
+		final EditTextPreference recordingFilename = findPreference(Storage.Key.RECORDING_FILENAME);
+		final ListPreference recordingFormat = findPreference(Storage.Key.RECORDING_FORMAT);
+
+		for (final EditTextPreference textPref : new EditTextPreference[]{recordingDirectory, recordingFilename}) {
+			if (textPref != null) {
+				textPref.setOnBindEditTextListener(editText -> editText.setInputType(InputType.TYPE_CLASS_TEXT));
+			}
+		}
+
+		if (recordingPathInfo != null) {
+			updateRecordingPathPreview(recordingPathInfo, null, null, null);
+			if (recordingDirectory != null) {
+				recordingDirectory.setOnPreferenceChangeListener((preference, newValue) -> {
+					updateRecordingPathPreview(
+							recordingPathInfo,
+							newValue instanceof String ? (String) newValue : null,
+							null,
+							null
+					);
+					return true;
+				});
+			}
+			if (recordingFilename != null) {
+				recordingFilename.setOnPreferenceChangeListener((preference, newValue) -> {
+					updateRecordingPathPreview(
+							recordingPathInfo,
+							null,
+							newValue instanceof String ? (String) newValue : null,
+							null
+					);
+					return true;
+				});
+			}
+			if (recordingFormat != null) {
+				recordingFormat.setOnPreferenceChangeListener((preference, newValue) -> {
+					Integer parsedFormat = null;
+					if (newValue instanceof String) {
+						try {
+							parsedFormat = Integer.parseInt(((String) newValue).trim());
+						} catch (final NumberFormatException ignored) {
+							parsedFormat = null;
+						}
+					}
+					updateRecordingPathPreview(recordingPathInfo, null, null, parsedFormat);
+					return true;
+				});
+			}
+		}
+
+		final SwitchPreferenceCompat savePast = findPreference(Storage.Key.RECORDING_SAVE_PAST);
+		if (savePast != null) {
+			savePast.setOnPreferenceChangeListener((preference, newValue) -> {
+				if (!(boolean) newValue) {
+					return true;
+				}
+
+				new MaterialAlertDialogBuilder(requireContext())
+						.setTitle(R.string.pref_recording_save_past_warning_title)
+						.setMessage(R.string.pref_recording_save_past_warning_message)
+						.setNegativeButton(android.R.string.cancel, null)
+						.setPositiveButton(android.R.string.ok, (dialog, which) -> enablePreRoll(savePast))
+						.show();
+				return false;
+			});
+		}
+
+		final Preference theme = findPreference(Storage.Key.APP_THEME);
+		if (theme != null) {
+			theme.setOnPreferenceChangeListener((preference, newValue) -> {
+				final String raw = newValue instanceof String ? (String) newValue : null;
+				RFMApplication.applyTheme(AppTheme.fromPreferenceValue(raw));
+				return true;
+			});
+		}
+
+		final ListPreference language = findPreference(KEY_APP_LANGUAGE);
+
+		if (language != null) {
+			language.setValue(resolveCurrentLanguageValue(language));
+			language.setOnPreferenceChangeListener((preference, newValue) -> {
+				final String raw = newValue instanceof String ? (String) newValue : LANGUAGE_SYSTEM;
+				final LocaleListCompat target = LANGUAGE_SYSTEM.equals(raw)
+						? LocaleListCompat.getEmptyLocaleList()
+						: LocaleListCompat.forLanguageTags(raw);
+
+				AppCompatDelegate.setApplicationLocales(target);
+
+				return true;
+			});
+		}
+
+		final Preference about = findPreference(KEY_ABOUT);
+		if (about != null) {
+			about.setOnPreferenceClickListener(this);
+		}
+
+		final Preference version = findPreference(KEY_INFO_VERSION);
+		if (version != null) {
+			version.setSummary(String.format(
+					Locale.ENGLISH,
+					"v%s (build %d / %s)",
+					BuildConfig.VERSION_NAME,
+					BuildConfig.VERSION_CODE,
+					BuildConfig.BUILD_TYPE
+			));
+			version.setOnPreferenceClickListener(this);
+		}
+	}
+
+	private void updateRecordingPathPreview(
+			@NonNull final RecordingPathInfoPreference infoPref,
+			@Nullable final String overrideDirectory,
+			@Nullable final String overrideFilename,
+			@Nullable final Integer overrideFormat
+	) {
+		final Storage storage = Storage.get(requireContext());
+		final String dir = overrideDirectory != null ? overrideDirectory : storage.getRecordingDirectory();
+		final String file = overrideFilename != null ? overrideFilename : storage.getRecordingFilename();
+		final int format = overrideFormat != null ? overrideFormat : storage.getRecordingFormat();
+		infoPref.setPreviewPath(
+				RecordingStorage.formatDisplayPathPreview(dir, file, PREVIEW_FREQUENCY_KHZ, format)
+		);
+	}
+
+	private static String resolveCurrentLanguageValue(@NonNull final ListPreference preference) {
+		final LocaleListCompat locales = AppCompatDelegate.getApplicationLocales();
+		if (locales.isEmpty()) {
+			return LANGUAGE_SYSTEM;
+		}
+
+		final Locale primary = locales.get(0);
+		if (primary == null) {
+			return LANGUAGE_SYSTEM;
+		}
+
+		final String tag = primary.getLanguage();
+		final CharSequence[] values = preference.getEntryValues();
+
+		if (values != null) {
+			for (final CharSequence entry : values) {
+				if (tag.equalsIgnoreCase(entry.toString())) {
+					return entry.toString();
+				}
+			}
+		}
+
+		return LANGUAGE_SYSTEM;
+	}
+
+	private void disableUnsupportedPreference(@Nullable final Preference preference) {
+		if (preference == null) {
+			return;
+		}
+		preference.setEnabled(false);
+		if (preference instanceof TwoStatePreference) {
+			final TwoStatePreference twoState = (TwoStatePreference) preference;
+			twoState.setSummaryOn(R.string.pref_not_supported_by_device);
+			twoState.setSummaryOff(R.string.pref_not_supported_by_device);
+		} else {
+			preference.setSummaryProvider(null);
+			preference.setSummary(R.string.pref_not_supported_by_device);
+		}
 	}
 
 	/** Requests microphone access before enabling persistent pre-roll capture. */
 	private void enablePreRoll(final SwitchPreferenceCompat preference) {
-		if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.RECORD_AUDIO)
-				== PackageManager.PERMISSION_GRANTED) {
+		if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
 			setPreRollEnabled(preference);
 			return;
 		}
@@ -270,16 +555,22 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 
 	/** Persists the enabled preference and synchronizes the visible switch. */
 	private void setPreRollEnabled(final SwitchPreferenceCompat preference) {
-		mPreferences.put(C.PrefKey.RECORDING_SAVE_PAST, true);
 		preference.setChecked(true);
 	}
 
 	@Override
-	public void onRequestPermissionsResult(final int requestCode, final String[] permissions, final int[] grantResults) {
+	public void onRequestPermissionsResult(
+			final int requestCode,
+			@NonNull final String[] permissions,
+			@NonNull final int[] grantResults
+	) {
 		if (requestCode == REQUEST_RECORD_AUDIO_FOR_PRE_ROLL) {
-			final SwitchPreferenceCompat preference = findPreference(C.PrefKey.RECORDING_SAVE_PAST);
-			if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
-					&& preference != null) {
+			final SwitchPreferenceCompat preference = findPreference(Storage.Key.RECORDING_SAVE_PAST);
+			if (
+					grantResults.length > 0 &&
+					grantResults[0] == PackageManager.PERMISSION_GRANTED &&
+					preference != null
+			) {
 				setPreRollEnabled(preference);
 			} else {
 				Toast.makeText(requireContext(), R.string.record_permissions_required, Toast.LENGTH_LONG).show();
@@ -290,136 +581,17 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 	}
 
-	private void makeApplicationCategoryPreferences(final Context context, final PreferenceScreen screen) {
-		final PreferenceCategory category = makeCategory(context, R.string.pref_header_app, "app");
-		screen.addPreference(category);
-
-		final SwitchPreferenceCompat autostart = new SwitchPreferenceCompat(context);
-		populatePreference(autostart, C.PrefKey.APP_AUTO_STARTUP, R.string.pref_app_auto_startup, R.drawable.ic_autostart);
-		autostart.setDefaultValue(C.PrefDefaultValue.APP_AUTO_STARTUP);
-		autostart.setSummaryOn(R.string.pref_app_auto_startup_enabled);
-		autostart.setSummaryOff(R.string.pref_auto_startup_disabled);
-		autostart.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.APP_AUTO_STARTUP, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(autostart);
-	}
-
-	private void makeNotificationsCategoryPreferences(final Context context, final PreferenceScreen screen) {
-		final PreferenceCategory category = makeCategory(context, R.string.pref_header_notifications, "notifications");
-		screen.addPreference(category);
-
-		final SwitchPreferenceCompat showPs = new SwitchPreferenceCompat(context);
-		populatePreference(showPs, C.PrefKey.NOTIFICATION_SHOW_RDS, R.string.pref_notification_show_ps, R.drawable.ic_ps_name);
-		showPs.setDefaultValue(C.PrefDefaultValue.NOTIFICATION_SHOW_RDS);
-		showPs.setSummaryOn(R.string.pref_notification_show_ps_enabled);
-		showPs.setSummaryOff(R.string.pref_notification_show_ps_disabled);
-		showPs.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.NOTIFICATION_SHOW_RDS, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(showPs);
-
-
-		final SwitchPreferenceCompat seekByFav = new SwitchPreferenceCompat(context);
-		populatePreference(seekByFav, C.PrefKey.NOTIFICATION_SEEK_BY_FAVORITES, R.string.pref_notification_seek_by_favorites, R.drawable.ic_seek_arrows);
-		seekByFav.setDefaultValue(C.PrefDefaultValue.NOTIFICATION_SEEK_BY_FAVORITES);
-		seekByFav.setSummaryOn(R.string.pref_notification_seek_by_favorites_enabled);
-		seekByFav.setSummaryOff(R.string.pref_notification_seek_by_favorites_disabled);
-		seekByFav.setOnPreferenceChangeListener((preference, newValue) -> {
-			Storage.getInstance(context).put(C.PrefKey.NOTIFICATION_SEEK_BY_FAVORITES, (boolean) newValue);
-			return true;
-		});
-		category.addPreference(seekByFav);
-	}
-
-	private void makeInfoCategoryPreferences(final Context context, final PreferenceScreen screen) {
-		final PreferenceCategory category = makeCategory(context, R.string.pref_header_info, "info");
-		screen.addPreference(category);
-
-
-		final Preference version = new Preference(context);
-		populatePreference(version, "pref_info_version", R.string.pref_info_version_title, 0);
-		version.setSummary(String.format(Locale.ENGLISH, "v%s (build %d / %s)", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TYPE));
-		version.setOnPreferenceClickListener(this);
-		category.addPreference(version);
-
-	}
-
-	private void setEditTextMessageAndProvider(final EditTextPreference preference, final int type) {
-		preference.setSummaryProvider((Preference.SummaryProvider<EditTextPreference>) EditTextPreference::getText);
-		preference.setOnBindEditTextListener(editText -> editText.setInputType(type));
-	}
-
-	private void setListProviderAndEntries(final ListPreference lp, final SparseArray<String> entries) {
-		final List<String> keys = new ArrayList<>();
-		final List<String> values = new ArrayList<>();
-
-		for (int i = 0; i < entries.size(); ++i) {
-			final int k = entries.keyAt(i);
-
-			keys.add(String.valueOf(k));
-			values.add(entries.get(k));
-		}
-
-		lp.setSummaryProvider((Preference.SummaryProvider<ListPreference>) s -> {
-			int id = entries.indexOfKey(Utils.parseInt(s.getValue()));
-			if (id < 0) {
-				id = 0;
-			}
-			return entries.valueAt(id);
-		});
-		lp.setEntries(values.toArray(new String[0]));
-		lp.setEntryValues(keys.toArray(new String[0]));
-	}
-
-	/**
-	 * Configures ordered list entries whose persisted integer values need not match display order.
-	 *
-	 * @param preference List preference to configure
-	 * @param keys Stable integer values persisted for each entry
-	 * @param values User-visible entry labels in display order
-	 */
-	private void setListProviderAndEntries(
-			final ListPreference preference,
-			final int[] keys,
-			final String[] values
-	) {
-		final String[] entryValues = new String[keys.length];
-		for (int i = 0; i < keys.length; i++) {
-			entryValues[i] = String.valueOf(keys[i]);
-		}
-
-		preference.setSummaryProvider((Preference.SummaryProvider<ListPreference>) selected -> {
-			final String value = selected.getValue();
-			for (int i = 0; i < entryValues.length; i++) {
-				if (entryValues[i].equals(value)) {
-					return values[i];
-				}
-			}
-			return values[0];
-		});
-		preference.setEntries(values);
-		preference.setEntryValues(entryValues);
-	}
-
 	@Override
-	public boolean onPreferenceClick(final Preference preference) {
-		final Context context = requireContext();
-
-		switch (preference.getKey()) {
-			case "pref_info_version": {
-				checkVersion();
-				break;
-			}
-
+	public boolean onPreferenceClick(@NonNull final Preference preference) {
+		if (KEY_ABOUT.equals(preference.getKey())) {
+			startActivity(new Intent(requireContext(), AboutActivity.class));
+			return true;
+		}
+		if (KEY_INFO_VERSION.equals(preference.getKey())) {
+			checkVersion();
+			return true;
 		}
 		return false;
-	}
-
-	private void warnApplyPreferenceOnlyAfterRestartApp() {
-		Toast.makeText(getContext(), R.string.pref_warning_applying_only_after_restart, Toast.LENGTH_LONG).show();
 	}
 
 	private void checkVersion() {
@@ -429,23 +601,37 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 			@Override
 			public void onSuccess(final JSONObject json) {
 				mProgress.hide();
+				if (!isAdded() || ctx == null) {
+					return;
+				}
 
 				final JSONObject latest = json.optJSONObject("latest");
 
 				if (latest == null) {
-					Toast.makeText(ctx, "err", Toast.LENGTH_SHORT).show();
+					Toast.makeText(
+							ctx,
+							getString(
+									R.string.pref_version_check_error,
+									getString(R.string.pref_version_check_invalid_response)
+							),
+							Toast.LENGTH_LONG
+					).show();
 					return;
 				}
 
 				final boolean isFresh = latest.optInt("build") <= BuildConfig.VERSION_CODE;
 
-				String title;
-				String content;
+				final String title;
+				final String content;
 
 				if (isFresh) {
 					title = PreferencesFragment.this.getString(R.string.pref_version_check_fresh_title);
 					content = PreferencesFragment.this.getString(R.string.pref_version_check_fresh_content);
 				} else {
+					final String rawChangelog = latest.optString("changelog");
+					final String changelog = rawChangelog.isEmpty()
+							? PreferencesFragment.this.getString(R.string.pref_version_check_changelog_unspecified)
+							: rawChangelog;
 					title = PreferencesFragment.this.getString(R.string.pref_version_check_need_update_title);
 					content = PreferencesFragment.this.getString(
 							R.string.pref_version_check_need_update_content,
@@ -453,11 +639,11 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 							latest.optInt("build"),
 							BuildConfig.VERSION_NAME,
 							BuildConfig.VERSION_CODE,
-							latest.optString("changelog", "< not specified >")
+							changelog
 					);
 				}
 
-				final AlertDialog.Builder ab = new AlertDialog.Builder(Objects.requireNonNull(ctx));
+				final MaterialAlertDialogBuilder ab = new MaterialAlertDialogBuilder(Objects.requireNonNull(ctx));
 				ab.setTitle(title).setMessage(content);
 
 				if (!isFresh) {
@@ -476,8 +662,14 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 			@Override
 			public void onError(final Throwable exception) {
 				mProgress.hide();
+				if (!isAdded() || ctx == null) {
+					return;
+				}
 
-				Toast.makeText(getContext(), getString(R.string.pref_version_check_error, exception.getMessage()), Toast.LENGTH_LONG).show();
+				final String reason = exception instanceof Utils.NoInternetException
+						? getString(R.string.pref_version_check_no_internet)
+						: exception.getMessage();
+				Toast.makeText(ctx, getString(R.string.pref_version_check_error, reason), Toast.LENGTH_LONG).show();
 			}
 		});
 	}
