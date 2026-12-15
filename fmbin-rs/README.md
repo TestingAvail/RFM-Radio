@@ -53,7 +53,7 @@ fmbin-rs/
 ### Supported Commands
 
 - `init`
-- `enable freq=<khz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>`
+- `enable freq=<khz> region=<eu|us|jp|jp_wide|oirt> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>`
 - `disable`
 - `shutdown` / `exit`
 - `setfreq <khz>`
@@ -67,12 +67,21 @@ fmbin-rs/
 - `set_volume <0..15>`
 - `set_force_use <usage> <config>`
 - `set_antenna <value>`
-- `set_region <eu|us|jp|jp_wide>`
+- `set_region <eu|us|jp|jp_wide|oirt>`
 - `set_spacing <50|100|200>`
 - `searchhw`
 - `search_cancel`
 - `auto_af <0|1>`
 - `slimbus <0|1>`
+
+### OIRT / Soviet FM band
+
+The RTC6226 backend supports 65.900–74.000 MHz with a software channel
+raster of 30 kHz anchored at 65.900 MHz. The hardware channel-spacing control
+remains one of the chip-supported 50/100/200 kHz values; it is not the OIRT
+channel raster. Manual tuning and adjacent-channel stepping use the OIRT
+raster. Hardware SEEK/SCAN still use the driver's hardware search engine and
+must not be assumed to enumerate every 30 kHz OIRT channel.
 
 ## Prerequisites
 
