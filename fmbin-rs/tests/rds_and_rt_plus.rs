@@ -76,6 +76,24 @@ fn parses_af_and_search_lists() {
 }
 
 #[test]
+fn rejects_af_payloads_with_out_of_range_or_wrapped_frequencies() {
+    let make_payload = |current: u32, af: u32| {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&current.to_le_bytes());
+        payload.extend_from_slice(&0x7756u16.to_be_bytes());
+        payload.push(1);
+        payload.extend_from_slice(&af.to_le_bytes());
+        payload
+    };
+
+    assert!(parse_rds_af_payload(&make_payload(101_100, 88_500)).is_some());
+    assert!(parse_rds_af_payload(&make_payload(0, 88_500)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(101_100, 0)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(101_100, u32::MAX)).is_none());
+    assert!(parse_rds_af_payload(&make_payload(120_000, 88_500)).is_none());
+}
+
+#[test]
 fn decodes_country_ecc_and_v4l2_raw_rds() {
     assert_eq!(decode_rds_country_iso(0xe0, 0x7), Some("RU"));
     assert_eq!(decode_rds_country_iso(0xe0, 0x1), Some("DE"));
