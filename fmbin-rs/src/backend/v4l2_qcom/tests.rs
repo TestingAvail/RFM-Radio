@@ -88,6 +88,7 @@ struct FakeV4l2 {
     tuner_rxsubchans: AtomicI32,
     dqbuf_enotty: AtomicBool,
     fail_rds_on: AtomicBool,
+    fd_flags: AtomicI32,
 }
 
 impl FakeV4l2 {
@@ -101,6 +102,7 @@ impl FakeV4l2 {
             tuner_rxsubchans: AtomicI32::new(v4l2::V4L2_TUNER_SUB_STEREO as i32),
             dqbuf_enotty: AtomicBool::new(false),
             fail_rds_on: AtomicBool::new(false),
+            fd_flags: AtomicI32::new(libc::O_NONBLOCK),
         })
     }
 
@@ -226,10 +228,11 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_fd_flags(&self, _fd: i32) -> io::Result<i32> {
-        Ok(libc::O_NONBLOCK)
+        Ok(self.fd_flags.load(Ordering::SeqCst))
     }
 
-    fn set_fd_flags(&self, _fd: i32, _flags: i32) -> io::Result<()> {
+    fn set_fd_flags(&self, _fd: i32, flags: i32) -> io::Result<()> {
+        self.fd_flags.store(flags, Ordering::SeqCst);
         Ok(())
     }
 
@@ -352,6 +355,7 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
         auto_af: false,
     };
     backend.enable(&cfg).unwrap();
+    assert_eq!(dev.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK, 0);
     backend
         .set_signal_threshold(SignalThreshold::Strong)
         .unwrap();
@@ -432,7 +436,9 @@ fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
 
     assert_eq!(backend.set_antenna(1), Err(ERR_UNSUPPORTED));
     assert_eq!(backend.set_auto_af(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_auto_af(false), Ok(()));
     assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(true), Err(ERR_UNSUPPORTED));
     assert!(dev.ctrls_written.lock().unwrap().is_empty());
 
     backend.shutdown();
