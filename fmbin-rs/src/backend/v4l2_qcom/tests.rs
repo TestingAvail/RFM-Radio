@@ -217,6 +217,10 @@ impl V4l2Device for FakeV4l2 {
         _fifo: v4l2::Rtc6226Fifo,
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
+        if fifo == v4l2::Rtc6226Fifo::SearchList {
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
+
         let mut guard = self.events.lock().unwrap();
 
         while guard.0.is_empty() && !guard.1 {
@@ -443,6 +447,16 @@ fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
         .unwrap();
     assert_eq!(bytes, 3);
     assert_eq!(&buf[..bytes], &[1, 0x00, 0x01]);
+
+    dev.dqbuf_enotty.store(true, Ordering::SeqCst);
+    let err_search_list_fallback = backend
+        .core
+        .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
+        .unwrap_err();
+    assert_eq!(
+        err_search_list_fallback.raw_os_error(),
+        Some(libc::EOPNOTSUPP)
+    );
 
     let err_huge = backend.core.read_buffer(&mut buf, 999).unwrap_err();
     assert_eq!(err_huge.raw_os_error(), Some(libc::EOPNOTSUPP));
