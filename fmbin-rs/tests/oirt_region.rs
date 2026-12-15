@@ -39,7 +39,7 @@ fn oirt_profile_uses_historical_band_edges_and_deemphasis() {
     let profile = get_region_profile(StartupRegion::Oirt);
     assert_eq!(profile.lower_frequency_khz, 65_900);
     assert_eq!(profile.upper_frequency_khz, 74_000);
-    assert_eq!(profile.emphasis, 0); // 75 us
+    assert_eq!(profile.emphasis, 1); // 50 us
     assert_eq!(profile.rds_standard, 1); // RDS enabled
 }
 
