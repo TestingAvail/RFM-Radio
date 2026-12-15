@@ -14,6 +14,8 @@ use crate::sys::signal;
 use crate::sys::v4l2::{Rtc6226Fifo, V4L2_BUF_TYPE_PRIVATE, V4l2Tuner};
 
 const V4L2_BUFFER_SIZE: usize = 256;
+// The RTC6226 kernel driver's DQBUF and read paths are capped at STD_BUF_SIZE (128 bytes).
+const RTC6226_BUFFER_SIZE: usize = 128;
 
 const TAVARUA_EVT_RADIO_READY: u8 = 0;
 const TAVARUA_EVT_TUNE_SUCC: u8 = 1;
@@ -109,8 +111,15 @@ impl QcomCore {
         };
 
         if !self.rtc6226_read_fallback.load(Ordering::Acquire) {
-            match self.read_buffer_dqbuf(buf, index) {
-                Ok(bytes) => return Ok(bytes),
+            let mut dqbuf_staging = [0u8; RTC6226_BUFFER_SIZE];
+            match self.read_buffer_dqbuf(&mut dqbuf_staging, index) {
+                Ok(bytes) => {
+                    if bytes > buf.len() {
+                        return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+                    }
+                    buf[..bytes].copy_from_slice(&dqbuf_staging[..bytes]);
+                    return Ok(bytes);
+                }
                 Err(err) if err.raw_os_error() == Some(libc::ENOTTY) => {
                     self.rtc6226_read_fallback.store(true, Ordering::Release);
                     log_msg!(
