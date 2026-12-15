@@ -428,7 +428,10 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
 #[test]
 fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     // Closed FFI selector enum rejects invalid / out-of-range indices before reaching libc::read.
-    assert_eq!(v4l2::Rtc6226Fifo::from_index(0), Some(v4l2::Rtc6226Fifo::SearchList));
+    assert_eq!(
+        v4l2::Rtc6226Fifo::from_index(0),
+        Some(v4l2::Rtc6226Fifo::SearchList)
+    );
     assert_eq!(v4l2::Rtc6226Fifo::from_index(6), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(257), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(usize::MAX), None);
@@ -495,7 +498,6 @@ fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
 
     backend.shutdown();
 }
-
 
 #[test]
 fn oirt_region_is_restricted_to_the_rtc6226_variant() {
@@ -566,6 +568,9 @@ fn rtc6226_search_list_uses_big_endian_50khz_offsets_from_band_lower_edge() {
     let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
 
     backend.init().unwrap();
-    assert_eq!(backend.core.extract_search_station_list(), vec![87_550, 87_600]);
+    assert_eq!(
+        backend.core.extract_search_station_list(),
+        vec![87_550, 87_600]
+    );
     backend.shutdown();
 }
