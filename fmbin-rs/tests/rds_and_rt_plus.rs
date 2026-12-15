@@ -78,14 +78,12 @@ fn parses_af_and_search_lists() {
 #[test]
 fn rejects_truncated_or_oversized_search_station_lists() {
     assert!(
-        parse_rds_search_list_payload(&[2, 0x00, 20], RdsSearchListKind::RelativeOffsets, 87_500,)
-            .is_none(),
+        parse_rds_search_list_payload(&[2, 0x00, 20], RdsSearchListKind::RelativeOffsets, 87_500,).is_none(),
         "reported entry count must be fully present"
     );
 
     assert!(
-        parse_rds_search_list_payload(&[21], RdsSearchListKind::RelativeOffsets, 87_500,)
-            .is_none(),
+        parse_rds_search_list_payload(&[21], RdsSearchListKind::RelativeOffsets, 87_500,).is_none(),
         "reported count must not exceed the parser limit"
     );
 
