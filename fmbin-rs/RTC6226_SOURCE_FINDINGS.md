@@ -51,9 +51,14 @@ This is a specific public kernel implementation, not a guarantee about every dev
   write failure can be hidden by a later successful write.
 - Risk: the ioctl may report success even if only part of the tuner range/audio configuration was
   applied.
-- Classification: **driver-source confirmed implementation hazard; device impact unknown**.
-- Candidate: after S_TUNER, read G_TUNER and verify range and audmode. Add mocks for first/second/last
-  register failure and mismatched readback before deciding whether this belongs in PR.
+- Important limitation: in the inspected source, G_TUNER refreshes RSSI but obtains range and
+  audmode from the driver's cached register shadow. Therefore S_TUNER -> G_TUNER is only a
+  driver-state consistency check; it does **not** prove the RF register writes reached the chip.
+- Research-branch change: userspace now verifies the driver's reported range and audmode before
+  updating its own cached region. A mock covers a stale/mismatched report.
+- Classification: **driver-source confirmed implementation hazard; readback is not hardware proof**.
+- Do not claim this detects a partial I2C register write. Confirming that would require a driver
+  fix/readback of the actual registers or hardware/kernel instrumentation.
 
 ### R6226-003 — S_CTRL BAND also hides partial register-write failure
 
