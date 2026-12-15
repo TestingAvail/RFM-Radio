@@ -132,6 +132,11 @@ impl QcomCore {
             }
         }
 
+        if fifo == Rtc6226Fifo::SearchList {
+            // read(2) with count=0 is a no-op; FIFO 0 is available through DQBUF only.
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
+
         let mut staging = [0u8; V4L2_BUFFER_SIZE];
 
         match self.v4l2.dev.read_rtc6226_fifo(fd, fifo, &mut staging) {
