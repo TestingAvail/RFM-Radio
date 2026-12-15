@@ -89,6 +89,7 @@ struct FakeV4l2 {
     dqbuf_enotty: AtomicBool,
     fail_rds_on: AtomicBool,
     fd_flags: AtomicI32,
+    max_dqbuf_len: AtomicUsize,
 }
 
 impl FakeV4l2 {
@@ -103,6 +104,7 @@ impl FakeV4l2 {
             dqbuf_enotty: AtomicBool::new(false),
             fail_rds_on: AtomicBool::new(false),
             fd_flags: AtomicI32::new(libc::O_NONBLOCK),
+            max_dqbuf_len: AtomicUsize::new(256),
         })
     }
 
@@ -181,6 +183,9 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn dqbuf(&self, _fd: i32, _buf_type: u32, _index: u32, dst: &mut [u8]) -> io::Result<usize> {
+        if dst.len() > self.max_dqbuf_len.load(Ordering::SeqCst) {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
         if self.dqbuf_enotty.load(Ordering::SeqCst) {
             return Err(io::Error::from_raw_os_error(libc::ENOTTY));
         }
@@ -480,5 +485,27 @@ fn rtc6226_oirt_refuses_hardware_seek_and_scan_on_the_wrong_raster() {
     assert_eq!(backend.seek(1), Err(ERR_UNSUPPORTED));
     assert_eq!(backend.search(), Err(ERR_UNSUPPORTED));
 
+    backend.shutdown();
+}
+
+
+#[test]
+fn rtc6226_dqbuf_respects_kernel_std_buffer_size_limit() {
+    let dev = FakeV4l2::new();
+    dev.max_dqbuf_len.store(128, Ordering::SeqCst);
+    dev.push_event(Ok(vec![0x11, 0x22, 0x33]));
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    let mut buffer = [0u8; 256];
+    let bytes = backend
+        .core
+        .read_buffer(&mut buffer, types::TAVARUA_BUF_PS_RDS)
+        .unwrap();
+
+    assert_eq!(bytes, 3);
+    assert_eq!(&buffer[..bytes], &[0x11, 0x22, 0x33]);
     backend.shutdown();
 }
