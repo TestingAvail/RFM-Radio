@@ -158,8 +158,8 @@ calibration, chip register programming, or kernel-side races from this repositor
   malformed stereo/AF flags becoming false, and malformed volume becoming the maximum.
 - This could make an invalid IPC request mutate tuner state while returning a normal backend result.
 - Research-branch change: numeric arguments now fail with `ERR_IVD_CFG` when they cannot be parsed;
-  boolean arguments accept only 0 or 1; seek/jump directions accept only -1 or 1; power mode accepts
-  only `low` or `high`.
+  boolean arguments accept `0/1` and `false/true`; seek/jump directions accept only -1 or 1;
+  power mode accepts `low/high`, `normal`, and boolean preference values.
 - Host router tests cover malformed values and verify valid numeric input still reaches backend
   lookup. Valid command syntax is unchanged.
 - Classification: **host-test verified when CI completes**.
