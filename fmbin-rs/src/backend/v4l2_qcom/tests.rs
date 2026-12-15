@@ -357,7 +357,7 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
         stereo: true,
         soft_mute: true,
         antenna: 0,
-        auto_af: false,
+        auto_af: true,
     };
     backend.enable(&cfg).unwrap();
     assert_eq!(dev.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK, 0);
@@ -365,6 +365,7 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
         let written = dev.ctrls_written.lock().unwrap();
         assert!(written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_ON));
         assert!(written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD));
+        assert!(!written.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_AF_JUMP));
         assert!(!written.iter().any(|(id, _)| {
             matches!(
                 *id,
