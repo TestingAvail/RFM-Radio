@@ -514,6 +514,39 @@ fn rtc6226_band_setup_rejects_successful_s_tuner_with_mismatched_readback() {
 }
 
 #[test]
+fn rtc6226_volume_uses_standard_v4l2_audio_volume_control() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+    backend.set_volume(0).unwrap();
+    backend.set_volume(15).unwrap();
+    assert_eq!(
+        backend.set_volume(-1),
+        Err(ERR_FAILED),
+        "negative volume must be rejected"
+    );
+    assert_eq!(
+        backend.set_volume(16),
+        Err(ERR_FAILED),
+        "volume above the chip's 0..15 range must be rejected"
+    );
+
+    let writes = dev.ctrls_written.lock().unwrap();
+    let volume_writes: Vec<_> = writes
+        .iter()
+        .filter(|(id, _)| *id == v4l2::V4L2_CID_AUDIO_VOLUME)
+        .map(|(_, value)| *value)
+        .collect();
+    assert_eq!(volume_writes, vec![0, 15]);
+    drop(writes);
+
+    backend.shutdown();
+}
+
+#[test]
 fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
