@@ -493,7 +493,11 @@ fn rtc6226_fatal_event_fifo_error_marks_backend_disabled() {
 
     assert!(!backend.core.enabled.load(Ordering::Acquire));
     assert!(!backend.is_event_thread_started());
-    assert!(sink.take_lines().iter().any(|line| line == r#"{"type":"disabled"}"#));
+    assert!(
+        sink.take_lines()
+            .iter()
+            .any(|line| line == r#"{"type":"disabled"}"#)
+    );
     backend.shutdown();
 }
 
@@ -636,14 +640,22 @@ fn rtc6226_discards_af_list_for_a_different_tuned_station() {
     dev.push_event(Ok(stale_af));
 
     for _ in 0..100 {
-        if sink.lines().iter().any(|line| line.contains("frequency_khz")) {
+        if sink
+            .lines()
+            .iter()
+            .any(|line| line.contains("frequency_khz"))
+        {
             break;
         }
         thread::sleep(Duration::from_millis(1));
     }
 
     let lines = sink.lines();
-    assert!(lines.iter().any(|line| line.contains("frequency_khz")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("frequency_khz"))
+    );
     assert!(
         !lines.iter().any(|line| line.contains("af_khz")),
         "stale AF list must not be published: {lines:?}"
@@ -672,19 +684,28 @@ fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
     backend.enable(&cfg).unwrap();
     dev.push_event(Ok(vec![19, 1])); // NEW_ODA followed by TUNE_SUCC sentinel
     for _ in 0..100 {
-        if sink.lines().iter().any(|line| line.contains("frequency_khz")) {
+        if sink
+            .lines()
+            .iter()
+            .any(|line| line.contains("frequency_khz"))
+        {
             break;
         }
         thread::sleep(Duration::from_millis(1));
     }
 
-    assert!(sink.lines().iter().any(|line| line.contains("frequency_khz")));
-    assert!(!dev
-        .ctrls_written
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK));
+    assert!(
+        sink.lines()
+            .iter()
+            .any(|line| line.contains("frequency_khz"))
+    );
+    assert!(
+        !dev.ctrls_written
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+    );
     backend.shutdown();
 }
 
