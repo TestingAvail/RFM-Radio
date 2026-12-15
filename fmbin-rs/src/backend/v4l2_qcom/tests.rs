@@ -665,7 +665,7 @@ fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
     dev.push_event(Ok(vec![0])); // RADIO_READY
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
-    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
 
     let cfg = StartupConfig {
         frequency_khz: 98_500,
