@@ -490,7 +490,7 @@ fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
 }
 
 #[test]
-fn rtc6226_band_setup_rejects_successful_s_tuner_with_mismatched_readback() {
+fn rtc6226_band_setup_rejects_mismatched_driver_reported_state() {
     let dev = FakeV4l2::new();
     dev.ignore_set_tuner.store(true, Ordering::SeqCst);
     dev.push_event(Ok(vec![0])); // RADIO_READY
