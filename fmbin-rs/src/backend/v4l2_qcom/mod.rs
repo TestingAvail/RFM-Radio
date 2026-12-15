@@ -21,8 +21,7 @@ use crate::protocol::state::{EventSink, MetricPatch, RadioStatePatch};
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
 use crate::radio::region::{
-    clamp_frequency_to_region, get_region_profile, snap_oirt_frequency_khz,
-    step_oirt_frequency_khz,
+    clamp_frequency_to_region, get_region_profile, snap_oirt_frequency_khz, step_oirt_frequency_khz,
 };
 use crate::radio::rmssi::decode_rmssi;
 use crate::rds::rt_plus::RtPlusContext;
