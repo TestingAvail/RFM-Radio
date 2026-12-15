@@ -467,7 +467,9 @@ impl QcomCore {
                 Err(err)
                     if matches!(
                         err.raw_os_error(),
-                        Some(libc::EINTR | libc::EAGAIN | libc::EWOULDBLOCK)
+                        Some(code) if code == libc::EINTR
+                            || code == libc::EAGAIN
+                            || code == libc::EWOULDBLOCK
                     ) =>
                 {
                     if !self.thread_running.load(Ordering::Acquire) {
