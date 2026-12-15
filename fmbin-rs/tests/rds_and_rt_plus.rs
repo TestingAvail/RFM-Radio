@@ -96,6 +96,18 @@ fn rejects_truncated_or_oversized_search_station_lists() {
 }
 
 #[test]
+fn accepts_empty_af_list_for_a_valid_current_station() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&101_100u32.to_le_bytes());
+    payload.extend_from_slice(&0x7756u16.to_be_bytes());
+    payload.push(0);
+
+    let af = parse_rds_af_payload(&payload).unwrap();
+    assert_eq!(af.current_frequency_khz, 101_100);
+    assert!(af.frequencies_khz.is_empty());
+}
+
+#[test]
 fn rejects_af_payloads_with_out_of_range_or_wrapped_frequencies() {
     let make_payload = |current: u32, af: u32| {
         let mut payload = Vec::new();
