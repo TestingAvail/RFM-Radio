@@ -374,6 +374,41 @@ impl QcomCore {
                     return false;
                 }
 
+                // Some RTC6226 kernel revisions overwrite the S_TUNER return value
+                // while writing the two band-limit registers. Verify the applied
+                // range and audio mode instead of trusting ioctl success alone.
+                let mut applied = v4l2::V4l2Tuner {
+                    index: 0,
+                    tuner_type: v4l2::V4L2_TUNER_RADIO,
+                    ..v4l2::V4l2Tuner::default()
+                };
+                if let Err(err) = self.v4l2.dev.get_tuner(fd, &mut applied) {
+                    log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 tuner range readback failed, errno={:?} ({err})",
+                        err.raw_os_error()
+                    );
+                    return false;
+                }
+                if applied.rangelow != tuner.rangelow
+                    || applied.rangehigh != tuner.rangehigh
+                    || applied.audmode != tuner.audmode
+                {
+                    log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 tuner readback mismatch: requested low={} high={} audmode={}, applied low={} high={} audmode={}",
+                        tuner.rangelow,
+                        tuner.rangehigh,
+                        tuner.audmode,
+                        applied.rangelow,
+                        applied.rangehigh,
+                        applied.audmode
+                    );
+                    return false;
+                }
+
                 *self.current_region.lock().unwrap() = region;
                 true
             }
