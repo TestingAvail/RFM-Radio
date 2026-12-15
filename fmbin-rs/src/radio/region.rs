@@ -81,11 +81,7 @@ pub const fn snap_oirt_frequency_khz(frequency_khz: u32) -> u32 {
     };
     let index = (clamped - 65_900 + 15) / 30;
     let snapped = 65_900 + index * 30;
-    if snapped > 74_000 {
-        74_000
-    } else {
-        snapped
-    }
+    if snapped > 74_000 { 74_000 } else { snapped }
 }
 
 pub const fn clamp_frequency_to_region(profile: &RegionProfile, frequency_khz: u32) -> u32 {
