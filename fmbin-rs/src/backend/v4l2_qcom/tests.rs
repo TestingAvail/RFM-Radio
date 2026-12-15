@@ -458,6 +458,7 @@ fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
     assert_eq!(backend.set_auto_af(false), Ok(()));
     assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
     assert_eq!(backend.set_power_mode(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(false), Ok(()));
     assert!(dev.ctrls_written.lock().unwrap().is_empty());
 
     backend.shutdown();
