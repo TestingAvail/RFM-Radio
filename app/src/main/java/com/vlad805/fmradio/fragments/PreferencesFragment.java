@@ -340,15 +340,23 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 			return;
 		}
 
+		final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
+		if (region != null && driver.supportsOirtBand()) {
+			region.setEntries(R.array.pref_tuner_region_entries);
+			region.setEntryValues(R.array.pref_tuner_region_values);
+		}
 		if (!driver.supportsJapanWide()) {
-			final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
 			if (region != null) {
-				region.setEntries(R.array.pref_tuner_region_entries_narrow_japan);
-				region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan);
+				region.setEntries(R.array.pref_tuner_region_entries_narrow_japan_no_oirt);
+				region.setEntryValues(R.array.pref_tuner_region_values_narrow_japan_no_oirt);
 				if (String.valueOf(BandUtils.BAND_JAPAN_WIDE).equals(region.getValue())) {
 					region.setValue(String.valueOf(BandUtils.BAND_JAPAN_STANDARD));
 				}
 			}
+		}
+		if (region != null && !driver.supportsOirtBand()
+				&& String.valueOf(BandUtils.BAND_OIRT).equals(region.getValue())) {
+			region.setValue(String.valueOf(BandUtils.BAND_EUROPE));
 		}
 
 		if (!driver.supportsSoftMute()) {
