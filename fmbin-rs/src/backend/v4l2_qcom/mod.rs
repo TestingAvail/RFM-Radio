@@ -1279,7 +1279,10 @@ impl Backend for V4l2QcomBackend {
             return Err(ERR_FAILED);
         }
 
-        let region = *self.core.current_region.lock().unwrap();\n        let frequency_khz = if region == StartupRegion::Oirt { snap_oirt_frequency_khz(frequency_khz) } else { frequency_khz };\n\n        if !self.core.command_tune_frequency(frequency_khz) {
+        let region = *self.core.current_region.lock().unwrap();
+        let frequency_khz = if region == StartupRegion::Oirt { snap_oirt_frequency_khz(frequency_khz) } else { frequency_khz };
+
+        if !self.core.command_tune_frequency(frequency_khz) {
             return Err(ERR_FAILED);
         }
 
