@@ -342,8 +342,8 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 
 		final ListPreference region = findPreference(Storage.Key.TUNER_REGION);
 		if (region != null && driver.supportsOirtBand()) {
-			region.setEntries(R.array.pref_tuner_region_entries);
-			region.setEntryValues(R.array.pref_tuner_region_values);
+			region.setEntries(R.array.pref_tuner_region_entries_oirt);
+			region.setEntryValues(R.array.pref_tuner_region_values_oirt);
 		}
 		if (!driver.supportsJapanWide()) {
 			if (region != null) {
