@@ -213,3 +213,22 @@ calibration, chip register programming, or kernel-side races from this repositor
 - The parser now accepts a 7-byte AF header with a valid current frequency and count zero as a valid
   empty list. This clears the old AF list. Malformed or stale events are ignored and do not clear it.
 - A host parser test covers the valid empty-list case.
+
+
+### R6226-014 — Kernel AF accumulator appears not to reset its entry count per station
+
+- In the inspected public driver, the AF count-code path resets `af_info2.inval_freq_cnt`,
+  `af_info2.cnt` and `af_info2.orig_freq_khz`, then stores the new PI. It does not reset
+  `af_info2.size` before appending the next station's AF entries.
+- The AF writer later copies `af_info2.size` entries into the published event. The separate PI
+  update helper changes `radio->pi`, but the inspected code does not reset the AF accumulator there.
+- Risk: after changing stations, the AF FIFO can contain entries accumulated for the previous
+  station, even though the event header reports the new station frequency and PI. The userspace
+  origin-frequency check cannot detect this case.
+- Classification: **driver-source confirmed apparent state-reset bug; real-world impact depends on
+  the exact kernel revision and AF reception sequence**.
+- Do not claim RTC6226 AF lists are trustworthy solely because their header frequency matches.
+  A safe userspace correction would require comparing the AF event PI against a separately verified
+  current PI and/or fixing the kernel driver's AF accumulator reset. Until then, AF list quality is
+  hardware/kernel-validation required.
+- Source: `radio-rtc6226-common.c::rtc6226_update_af_list` and `rtc6226_pi_check`.
