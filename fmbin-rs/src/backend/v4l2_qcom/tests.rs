@@ -3,6 +3,7 @@ use crate::protocol::state::RecordingEventSink;
 use crate::sys::v4l2::{V4l2Capability, V4l2Device};
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::atomic::AtomicUsize;
 
 struct FakeQcomSysOps {
     mode: types::V4l2BootstrapMode,
