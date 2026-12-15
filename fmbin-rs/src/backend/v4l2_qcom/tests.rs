@@ -536,7 +536,6 @@ fn rtc6226_oirt_refuses_hardware_seek_and_scan_on_the_wrong_raster() {
     backend.shutdown();
 }
 
-
 #[test]
 fn rtc6226_dqbuf_respects_kernel_std_buffer_size_limit() {
     let dev = FakeV4l2::new();
@@ -557,7 +556,6 @@ fn rtc6226_dqbuf_respects_kernel_std_buffer_size_limit() {
     assert_eq!(&buffer[..bytes], &[0x11, 0x22, 0x33]);
     backend.shutdown();
 }
-
 
 #[test]
 fn rtc6226_search_list_uses_big_endian_50khz_offsets_from_band_lower_edge() {
