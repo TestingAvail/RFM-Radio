@@ -104,3 +104,15 @@ This is a specific public kernel implementation, not a guarantee about every dev
 The public driver source has implementation quirks and bugs. Userspace can defend against some of
 them (range readback, input validation, not advertising no-op controls), but cannot repair RF
 calibration, chip register programming, or kernel-side races from this repository alone.
+
+
+### R6226-007 — Backend volume command was silently a no-op
+
+- The RTC6226 kernel driver implements `V4L2_CID_AUDIO_VOLUME` and stores a 0..15 value in MPXCFG.
+- The backend trait's default `set_volume` returns success without doing anything, and the Qualcomm
+  V4L2 backend previously inherited that default.
+- Risk: protocol callers could receive success while RTC6226 hardware volume was unchanged.
+- Research-branch change: RTC6226 now writes the standard V4L2 audio-volume control and rejects
+  values outside 0..15. Legacy Iris behavior is deliberately unchanged.
+- Host regression test records writes for 0 and 15 and verifies -1 and 16 are rejected.
+- Classification: **driver-source confirmed + host-test added; CI result pending**.
