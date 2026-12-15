@@ -332,11 +332,10 @@ pub fn parse_rds_search_list_payload(
         let raw = rds_read_be16(payload, offset)? as i32;
 
         let freq = match kind {
-            RdsSearchListKind::RelativeOffsets => lower_frequency_khz
-                .checked_add(raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?)?,
-            RdsSearchListKind::AbsoluteChannels => {
-                raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?
+            RdsSearchListKind::RelativeOffsets => {
+                lower_frequency_khz.checked_add(raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?)?
             }
+            RdsSearchListKind::AbsoluteChannels => raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?,
         };
 
         frequencies_khz.push(freq);
