@@ -7,7 +7,7 @@ fn parses_oirt_startup_configuration_for_rtc6226() {
         "enable",
         "freq=65900",
         "region=oirt",
-        "spacing=30",
+        "spacing=100",
         "stereo=1",
         "soft_mute=1",
         "antenna=0",
@@ -16,15 +16,15 @@ fn parses_oirt_startup_configuration_for_rtc6226() {
     let config = parse_startup_config(&args).expect("OIRT config should parse");
     assert_eq!(config.region, StartupRegion::Oirt);
     assert_eq!(config.frequency_khz, 65_900);
-    assert_eq!(config.spacing_khz, 30);
+    assert_eq!(config.spacing_khz, 100);
 }
 
 #[test]
-fn rejects_oirt_software_spacing_for_other_regions() {
+fn rejects_30_khz_as_hardware_spacing_even_for_oirt() {
     let args = [
         "enable",
-        "freq=87500",
-        "region=eu",
+        "freq=65900",
+        "region=oirt",
         "spacing=30",
         "stereo=1",
         "soft_mute=1",
