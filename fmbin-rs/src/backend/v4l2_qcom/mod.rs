@@ -1272,7 +1272,11 @@ impl Backend for V4l2QcomBackend {
             return self.core.rollback_enable(e);
         }
 
-        if let Err(e) = self.set_auto_af(config.auto_af) {
+        if self.core.variant == QcomVariant::Rtc6226 && config.auto_af {
+            // The preference may have been persisted on a different tuner. The
+            // RTC6226 driver accepts AF_JUMP as a no-op, so ignore it at startup.
+            log_msg!(self.core.log, "af", "auto AF requested but unsupported by RTC6226; ignoring");
+        } else if let Err(e) = self.set_auto_af(config.auto_af) {
             return self.core.rollback_enable(e);
         }
 
@@ -1417,7 +1421,7 @@ impl Backend for V4l2QcomBackend {
     fn set_power_mode(&self, low_power: bool) -> BackendResult {
         if self.core.variant == QcomVariant::Rtc6226 {
             // RTC6226 LP_MODE only gates RDS interrupts; it is not a tuner power mode.
-            return Err(ERR_UNSUPPORTED);
+            return if low_power { Err(ERR_UNSUPPORTED) } else { Ok(()) };
         }
 
         if self.core.command_search_busy() {
