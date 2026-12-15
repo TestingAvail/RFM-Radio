@@ -605,6 +605,53 @@ fn rtc6226_volume_uses_standard_v4l2_audio_volume_control() {
 }
 
 #[test]
+fn rtc6226_discards_af_list_for_a_different_tuned_station() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 98_500,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+
+    backend.enable(&cfg).unwrap();
+
+    let mut stale_af = Vec::new();
+    stale_af.extend_from_slice(&99_500u32.to_le_bytes()); // AF list belongs to old station
+    stale_af.extend_from_slice(&0x7756u16.to_be_bytes());
+    stale_af.push(1);
+    stale_af.extend_from_slice(&104_300u32.to_le_bytes());
+
+    // The event and the FIFO payload are queued separately. TUNE_SUCC is a
+    // sentinel proving the preceding AF event was fully processed.
+    dev.push_event(Ok(vec![15, 1])); // NEW_AF_LIST, TUNE_SUCC
+    dev.push_event(Ok(stale_af));
+
+    for _ in 0..100 {
+        if sink.lines().iter().any(|line| line.contains("frequency_khz")) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    let lines = sink.lines();
+    assert!(lines.iter().any(|line| line.contains("frequency_khz")));
+    assert!(
+        !lines.iter().any(|line| line.contains("af_khz")),
+        "stale AF list must not be published: {lines:?}"
+    );
+    backend.shutdown();
+}
+
+#[test]
 fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
     let dev = FakeV4l2::new();
     dev.push_event(Ok(vec![0])); // RADIO_READY
