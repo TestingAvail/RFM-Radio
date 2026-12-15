@@ -84,6 +84,27 @@ pub const fn snap_oirt_frequency_khz(frequency_khz: u32) -> u32 {
     if snapped > 74_000 { 74_000 } else { snapped }
 }
 
+/// OIRT channel raster: 30 kHz, anchored at 65.900 MHz.
+pub const OIRT_CHANNEL_STEP_KHZ: u32 = 30;
+
+/// Move to the adjacent OIRT channel after normalizing the input to the OIRT raster.
+/// The band edges are inclusive and stepping beyond an edge stays on that edge.
+pub const fn step_oirt_frequency_khz(frequency_khz: u32, direction: i32) -> u32 {
+    let current = snap_oirt_frequency_khz(frequency_khz);
+    if direction >= 0 {
+        let next = current + OIRT_CHANNEL_STEP_KHZ;
+        if next > OIRT_PROFILE.upper_frequency_khz {
+            OIRT_PROFILE.upper_frequency_khz
+        } else {
+            next
+        }
+    } else if current < OIRT_PROFILE.lower_frequency_khz + OIRT_CHANNEL_STEP_KHZ {
+        OIRT_PROFILE.lower_frequency_khz
+    } else {
+        current - OIRT_CHANNEL_STEP_KHZ
+    }
+}
+
 pub const fn clamp_frequency_to_region(profile: &RegionProfile, frequency_khz: u32) -> u32 {
     if frequency_khz < profile.lower_frequency_khz {
         profile.lower_frequency_khz
@@ -91,5 +112,43 @@ pub const fn clamp_frequency_to_region(profile: &RegionProfile, frequency_khz: u
         profile.upper_frequency_khz
     } else {
         frequency_khz
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oirt_raster_has_271_inclusive_channels() {
+        assert_eq!(OIRT_PROFILE.lower_frequency_khz, 65_900);
+        assert_eq!(OIRT_PROFILE.upper_frequency_khz, 74_000);
+        assert_eq!(
+            (OIRT_PROFILE.upper_frequency_khz - OIRT_PROFILE.lower_frequency_khz)
+                / OIRT_CHANNEL_STEP_KHZ
+                + 1,
+            271
+        );
+    }
+
+    #[test]
+    fn oirt_snap_uses_30_khz_raster_anchored_at_65900() {
+        assert_eq!(snap_oirt_frequency_khz(65_900), 65_900);
+        assert_eq!(snap_oirt_frequency_khz(65_914), 65_900);
+        assert_eq!(snap_oirt_frequency_khz(65_915), 65_930);
+        assert_eq!(snap_oirt_frequency_khz(66_000), 65_990);
+        assert_eq!(snap_oirt_frequency_khz(73_999), 74_000);
+        assert_eq!(snap_oirt_frequency_khz(80_000), 74_000);
+    }
+
+    #[test]
+    fn oirt_step_moves_exactly_one_channel_and_clamps_at_edges() {
+        assert_eq!(step_oirt_frequency_khz(65_900, 1), 65_930);
+        assert_eq!(step_oirt_frequency_khz(65_930, 1), 65_960);
+        assert_eq!(step_oirt_frequency_khz(65_960, -1), 65_930);
+        assert_eq!(step_oirt_frequency_khz(65_900, -1), 65_900);
+        assert_eq!(step_oirt_frequency_khz(74_000, 1), 74_000);
+        assert_eq!(step_oirt_frequency_khz(74_000, -1), 73_970);
     }
 }
