@@ -249,10 +249,11 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
         return Err("missing required parameter");
     };
 
-
     let profile = get_region_profile(region);
 
-    if frequency_khz < profile.lower_frequency_khz || frequency_khz > profile.upper_frequency_khz {
+    if frequency_khz < profile.lower_frequency_khz
+        || frequency_khz > profile.upper_frequency_khz
+    {
         return Err("freq outside region");
     }
 
