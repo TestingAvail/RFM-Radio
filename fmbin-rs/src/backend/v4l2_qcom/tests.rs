@@ -410,7 +410,7 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
 }
 
 #[test]
-fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
+fn rtc6226_reads_search_list_fifo_and_rejects_unsupported_indices() {
     // Closed FFI selector enum rejects invalid / out-of-range indices before reaching libc::read.
     assert_eq!(v4l2::Rtc6226Fifo::from_index(0), Some(v4l2::Rtc6226Fifo::SearchList));
     assert_eq!(v4l2::Rtc6226Fifo::from_index(6), None);
@@ -435,12 +435,14 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
         .rtc6226_read_fallback
         .store(true, Ordering::SeqCst);
 
+    dev.push_event(Ok(vec![1, 0x00, 0x01]));
     let mut buf = [0u8; 64];
-    let err_zero = backend
+    let bytes = backend
         .core
         .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
-        .unwrap_err();
-    assert_eq!(err_zero.raw_os_error(), Some(libc::EOPNOTSUPP));
+        .unwrap();
+    assert_eq!(bytes, 3);
+    assert_eq!(&buf[..bytes], &[1, 0x00, 0x01]);
 
     let err_huge = backend.core.read_buffer(&mut buf, 999).unwrap_err();
     assert_eq!(err_huge.raw_os_error(), Some(libc::EOPNOTSUPP));
