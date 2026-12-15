@@ -156,10 +156,11 @@ impl QcomCore {
                 Ok(bytes)
             }
             Err(err) => {
-                #[allow(unreachable_patterns)]
                 if matches!(
                     err.raw_os_error(),
-                    Some(libc::EAGAIN | libc::EWOULDBLOCK | libc::EINTR)
+                    Some(code) if code == libc::EAGAIN
+                        || code == libc::EWOULDBLOCK
+                        || code == libc::EINTR
                 ) {
                     return Ok(0);
                 }
