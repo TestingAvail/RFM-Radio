@@ -1,5 +1,6 @@
 name: Xperia 5 IV test build
 # CI SDK platform aligned to compileSdk 36.
+# Dependency pin keeps AndroidX Core compatible with API 36.
 
 on:
   push:
