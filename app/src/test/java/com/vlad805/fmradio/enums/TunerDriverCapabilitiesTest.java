@@ -32,7 +32,7 @@ public class TunerDriverCapabilitiesTest {
         assertFalse(driver.supportsNotchFilter());
         assertTrue(driver.supportsAntenna());
         assertTrue(driver.supportsAutoAf());
-        assertFalse(driver.supportsPowerMode());
+        assertTrue(driver.supportsPowerMode());
         assertTrue(driver.supportsJapanWide());
         assertTrue(driver.supportsStereoDetection());
         assertEquals(95000, driver.getJapanStandardUpperKhz());
