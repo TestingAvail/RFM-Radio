@@ -204,3 +204,9 @@ The driver's seek threshold path divides the supplied threshold by four before w
 References:
 - [RTC6226 common driver: G_TUNER raw signal field and seek threshold](https://android.googlesource.com/kernel/msm/%2B/03ce931ca7831ca627405a8d231ea15cd306a72d/drivers/media/radio/rtc6226/radio-rtc6226-common.c)
 - [RTC6226 header: RSSI limits and default threshold](https://android.googleid.googlesource.com/kernel/msm-modules/bt/%2B/refs/heads/android-msm-eos-5.15-tm-wear-kr3-pixel-watch/rtc6226/radio-rtc6226.h)
+
+### Application-side RTC6226 RSSI presentation
+
+The app now treats `V4L2_TUNER.signal` as an unsigned RTC6226 raw RSSI value instead of decoding its high bit as a sign bit. For the existing signal-bar UI only, raw 0..255 is mapped monotonically into the legacy bar input interval -110..-50. This is a relative display proxy, **not** a calibrated dBm or dBµV measurement. The seek threshold remains a separate tuner-side control and is not affected by this presentation mapping.
+
+The RTC6226 hardware search-list FIFO decoder is also now connected to the active search result event: when the driver emits `NEW_SRCH_LIST` during an active scan, the decoded frequencies are delivered as the completed station list instead of being logged and discarded. The normal `SCAN_NEXT` flow remains the safe fallback. The app still does not start `SCAN_FOR_STRONG` automatically because inspected driver revisions write into a fixed station array without checking its capacity; the `SRCH_CNT` control is accepted as a no-op in the inspected source, so it cannot be relied on to cap that array.
