@@ -858,8 +858,13 @@ impl QcomCore {
         }
 
         if !self.receiver_set_antenna(config.antenna) {
-            log_msg!(self.log, "setup", "failed to change antenna");
-            return false;
+            // Antenna selection is an optional vendor control. Some RTC6226
+            // kernels accept the ABI command without implementing its effect.
+            log_msg!(
+                self.log,
+                "setup",
+                "optional antenna selection was rejected; continuing with driver default"
+            );
         }
 
         if !is_direct {
@@ -1311,11 +1316,17 @@ impl Backend for V4l2QcomBackend {
         }
 
         if let Err(e) = self.set_auto_af(config.auto_af) {
-            return self.core.rollback_enable(e);
+            // AF jump is optional; a kernel may expose the control but leave it
+            // unimplemented. Do not prevent normal radio playback.
+            log_msg!(self.core.log, "af", "failed to apply optional auto AF setting: {e}");
         }
 
         if let Err(e) = self.set_soft_mute(config.soft_mute) {
-            return self.core.rollback_enable(e);
+            log_msg!(
+                self.core.log,
+                "audio",
+                "failed to apply optional soft mute setting: {e}"
+            );
         }
 
         if let Err(e) = self.set_frequency(config.frequency_khz) {
