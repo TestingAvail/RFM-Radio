@@ -342,52 +342,57 @@ public final class NativeTunerController {
             Log.d(TAG, "Ignoring power-mode request for backend " + mDriverKind);
             return;
         }
-        sendCommand(new Request("power_mode " + mode));
+        sendPreferenceCommand("power mode", "power_mode " + mode);
     }
 
     public void applyPreference(final String key, final String value) {
         switch (key) {
             case Storage.Key.TUNER_REGION:
-                sendCommand(new Request("set_region " + TunerCommandFormat.regionName(Utils.parseInt(value))));
+                sendPreferenceCommand("region", "set_region " + TunerCommandFormat.regionName(Utils.parseInt(value)));
                 break;
             case Storage.Key.TUNER_SPACING:
-                sendCommand(new Request("set_spacing " + TunerCommandFormat.spacingKhz(Utils.parseInt(value))));
+                sendPreferenceCommand("channel spacing", "set_spacing " + TunerCommandFormat.spacingKhz(Utils.parseInt(value)));
                 break;
             case Storage.Key.TUNER_STEREO:
-                sendCommand(new Request("set_stereo " + value));
+                sendPreferenceCommand("stereo mode", "set_stereo " + value);
                 break;
             case Storage.Key.TUNER_SOFT_MUTE:
                 if (mDriverKind != null && mDriverKind.supportsSoftMute()) {
-                    sendCommand(new Request("set_soft_mute " + value));
+                    sendPreferenceCommand("soft mute", "set_soft_mute " + value);
                 }
                 break;
             case Storage.Key.TUNER_NOTCH_FILTER:
                 if (mDriverKind != null && mDriverKind.supportsNotchFilter()) {
-                    sendCommand(new Request("set_notch_filter " + value));
+                    sendPreferenceCommand("notch filter", "set_notch_filter " + value);
                 }
                 break;
             case Storage.Key.TUNER_SIGNAL_THRESHOLD:
-                sendCommand(new Request(
+                sendPreferenceCommand(
+                        "signal threshold",
                         "set_signal_threshold " + TunerCommandFormat.signalThresholdName(value)
-                ));
+                );
                 break;
             case Storage.Key.TUNER_ANTENNA:
                 if (mDriverKind != null && mDriverKind.supportsAntenna()) {
-                    sendCommand(new Request("set_antenna " + value).onResponse(str -> {
-                        if (str.startsWith("ERR_UNV_ANT")) {
-                            notifyInvalidAntennaError();
-                        }
-                    }));
+                    sendCommand(new Request("set_antenna " + value)
+                            .onResponse(str -> {
+                                if (str.startsWith("ERR_UNV_ANT")) {
+                                    notifyInvalidAntennaError();
+                                } else if (!isOkResponse(str)) {
+                                    notifyError("Failed to change antenna: " + str);
+                                }
+                            })
+                            .onError(error -> notifyError("Failed to change antenna: " + error.getMessage())));
                 }
                 break;
             case Storage.Key.TUNER_POWER_MODE:
                 if (mDriverKind != null && mDriverKind.supportsPowerMode()) {
-                    sendCommand(new Request("power_mode " + value));
+                    sendPreferenceCommand("power mode", "power_mode " + value);
                 }
                 break;
             case Storage.Key.RDS_AUTO_AF:
                 if (mDriverKind != null && mDriverKind.supportsAutoAf()) {
-                    sendCommand(new Request("auto_af " + value));
+                    sendPreferenceCommand("automatic AF", "auto_af " + value);
                 }
                 break;
         }
@@ -616,6 +621,16 @@ public final class NativeTunerController {
                 callback.onResult(null);
             }
         }, "NativeTunerStop").start();
+    }
+
+    private void sendPreferenceCommand(final String label, final String command) {
+        sendCommand(new Request(command)
+                .onResponse(response -> {
+                    if (!isOkResponse(response)) {
+                        notifyError("Failed to apply " + label + ": " + response);
+                    }
+                })
+                .onError(error -> notifyError("Failed to apply " + label + ": " + error.getMessage())));
     }
 
     private void sendCommand(final Request request) {
