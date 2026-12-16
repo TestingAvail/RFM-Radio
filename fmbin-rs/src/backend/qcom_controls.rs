@@ -76,7 +76,8 @@ pub const V4L2_CTRL_AF_JUMP: u32 = V4L2_PRIVATE_BASE + 0x1b;
 /// Weak-signal soft mute toggle (`0 = off`, `1 = on`).
 pub const V4L2_CTRL_SOFT_MUTE: u32 = V4L2_PRIVATE_BASE + 0x1e;
 
-/// Hardware notch filter mode (`0 = auto`, `1 = low`, `2 = high`).
+/// Qualcomm Iris-only notch-filter control (`0 = auto`, `1 = low`, `2 = high`).
+/// RTC6226 declares the same numeric offset in its header but does not implement it.
 pub const V4L2_CTRL_SET_NOTCH_FILTER: u32 = V4L2_PRIVATE_BASE + 0x28;
 
 /// Live SINR (Signal-to-Interference-plus-Noise Ratio) metric readout.
