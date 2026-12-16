@@ -48,6 +48,49 @@ const DEFAULT_LEGACY_TUNE_POWER_LEVEL: i32 = 7;
 const RTC6226_UI_RSSI_MIN: i32 = -110;
 const RTC6226_UI_RSSI_MAX: i32 = -50;
 
+// Public RTC6226 V4L2 private-control IDs. Startup diagnostics issue G_CTRL only;
+// no speculative S_CTRL writes are ever sent by this audit.
+const RTC6226_CONTROL_AUDIT: &[(u32, &str)] = &[
+    (0x01, "SEARCH_MODE"),
+    (0x02, "SCAN_DWELL"),
+    (0x03, "SEARCH_ON"),
+    (0x04, "STATE"),
+    (0x05, "TRANSMIT_MODE"),
+    (0x06, "RDS_GROUP_MASK"),
+    (0x07, "REGION"),
+    (0x08, "SIGNAL_THRESHOLD"),
+    (0x09, "SEARCH_PTY"),
+    (0x0a, "SEARCH_PI"),
+    (0x0b, "SEARCH_COUNT"),
+    (0x0c, "EMPHASIS"),
+    (0x0d, "RDS_STANDARD"),
+    (0x0e, "CHANNEL_SPACING"),
+    (0x0f, "RDS_ON"),
+    (0x10, "RDS_GROUP_PROC"),
+    (0x11, "LP_MODE"),
+    (0x12, "ANTENNA"),
+    (0x13, "RDS_DATA_BUFFER"),
+    (0x14, "PS_ALL"),
+    (0x18, "IOVERC"),
+    (0x19, "INTDET"),
+    (0x1a, "MPX_DCC"),
+    (0x1b, "AF_JUMP"),
+    (0x1c, "RSSI_DELTA"),
+    (0x1d, "HLSI"),
+    (0x1e, "SOFT_MUTE"),
+    (0x28, "SET_NOTCH_FILTER_IRIS_NAMESPACE"),
+    (0x2c, "SINR_SHARED_NAMESPACE"),
+    (0x2d, "INTERFERENCE_LOW_THRESHOLD"),
+    (0x2e, "INTERFERENCE_HIGH_THRESHOLD"),
+    (0x2f, "SINR_THRESHOLD"),
+    (0x30, "SINR_SAMPLES"),
+    (0x31, "SPUR_FREQ"),
+    (0x32, "SPUR_FREQ_RMSSI"),
+    (0x33, "SPUR_SELECTION"),
+    (0x34, "UPDATE_SPUR_TABLE"),
+    (0x35, "VALID_CHANNEL"),
+];
+
 /// Converts RTC6226's unsigned raw RSSI (0..255) to the legacy relative
 /// signal-bar input range. This is deliberately not a physical dBm conversion.
 fn rtc6226_raw_rssi_to_ui_proxy(raw: i32) -> i32 {
@@ -491,6 +534,20 @@ impl QcomCore {
             return None;
         }
 
+        if self.variant == QcomVariant::Rtc6226 {
+            log_msg!(
+                self.log,
+                "diagnostics",
+                "VIDIOC_G_TUNER signal_raw={} rxsubchans=0x{:x} audmode={} rangelow={} rangehigh={} afc={}",
+                tuner.signal,
+                tuner.rxsubchans,
+                tuner.audmode,
+                tuner.rangelow,
+                tuner.rangehigh,
+                tuner.afc
+            );
+        }
+
         let rmssi = match self.variant {
             QcomVariant::Iris => decode_rmssi(tuner.signal),
             // RTC6226 reports an unsigned 8-bit RSSI value (0..255), not
@@ -635,6 +692,63 @@ impl QcomCore {
         true
     }
 
+    /// Audits the published RTC6226 control namespace using read-only G_CTRL calls.
+    /// A readable value proves only that the driver answered the query, not that a
+    /// matching S_CTRL exists or that the underlying feature has a hardware effect.
+    fn audit_rtc6226_controls(&self) {
+        if self.variant != QcomVariant::Rtc6226 {
+            return;
+        }
+        let Some(fd) = self.v4l2.fd() else {
+            log_msg!(self.log, "diagnostics", "RTC6226 control audit skipped: device is closed");
+            return;
+        };
+
+        log_msg!(
+            self.log,
+            "diagnostics",
+            "RTC6226 read-only private-control audit started candidates={}",
+            RTC6226_CONTROL_AUDIT.len()
+        );
+        for &(offset, name) in RTC6226_CONTROL_AUDIT {
+            let id = qcom_controls::V4L2_PRIVATE_BASE + offset;
+            match self.v4l2.dev.get_ctrl(fd, id) {
+                Ok(value) => log_msg!(
+                    self.log,
+                    "diagnostics",
+                    "control name={name} id=0x{id:08x} G_CTRL=readable value={value}"
+                ),
+                Err(err) => log_msg!(
+                    self.log,
+                    "diagnostics",
+                    "control name={name} id=0x{id:08x} G_CTRL=unavailable errno={:?} error={err}",
+                    err.raw_os_error()
+                ),
+            }
+        }
+
+        for (id, name) in [
+            (v4l2::V4L2_CID_AUDIO_VOLUME, "AUDIO_VOLUME"),
+            (v4l2::V4L2_CID_AUDIO_MUTE, "AUDIO_MUTE"),
+            (v4l2::V4L2_CID_TUNE_POWER_LEVEL, "TUNE_POWER_LEVEL"),
+        ] {
+            match self.v4l2.dev.get_ctrl(fd, id) {
+                Ok(value) => log_msg!(
+                    self.log,
+                    "diagnostics",
+                    "control name={name} id=0x{id:08x} G_CTRL=readable value={value}"
+                ),
+                Err(err) => log_msg!(
+                    self.log,
+                    "diagnostics",
+                    "control name={name} id=0x{id:08x} G_CTRL=unavailable errno={:?} error={err}",
+                    err.raw_os_error()
+                ),
+            }
+        }
+        log_msg!(self.log, "diagnostics", "RTC6226 read-only private-control audit completed");
+    }
+
     pub(crate) fn command_open(&self) -> bool {
         self.direct_v4l2_transport.store(false, Ordering::Release);
 
@@ -770,8 +884,13 @@ impl QcomCore {
         log_msg!(
             self.log,
             "prepare",
-            "VIDIOC_QUERYCAP version=0x{:x}",
-            cap.version
+            "VIDIOC_QUERYCAP driver={} card={} bus={} version=0x{:x} capabilities=0x{:08x} device_caps=0x{:08x}",
+            cap.driver_str(),
+            cap.card_str(),
+            cap.bus_info_str(),
+            cap.version,
+            cap.capabilities,
+            cap.device_caps
         );
         let version_str = format!("{}", cap.version as i32);
         self.sys.write_prop("hw.fm.version", &version_str);
@@ -1262,6 +1381,7 @@ impl Backend for V4l2QcomBackend {
 
     fn init(&self) -> BackendResult {
         if self.core.command_open() {
+            self.core.audit_rtc6226_controls();
             Ok(())
         } else {
             Err(ERR_FAILED)
