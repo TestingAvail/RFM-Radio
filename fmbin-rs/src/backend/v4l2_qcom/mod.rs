@@ -710,6 +710,86 @@ impl QcomCore {
             "RTC6226 read-only private-control audit started candidates={}",
             RTC6226_CONTROL_AUDIT.len()
         );
+
+        // Prefer the standard NEXT_CTRL enumeration. Older/vendor V4L2 drivers may
+        // reject it; in that case fall back to exact descriptor queries for the
+        // published RTC6226 IDs below. Both paths are read-only QUERYCTRL ioctls.
+        let mut next_id = v4l2::V4L2_CTRL_FLAG_NEXT_CTRL;
+        let mut previous_id = 0u32;
+        let mut enumerated = 0usize;
+        for _ in 0..128 {
+            match self.v4l2.dev.query_ctrl(fd, next_id) {
+                Ok(control) => {
+                    if control.id <= previous_id {
+                        log_msg!(
+                            self.log,
+                            "diagnostics",
+                            "QUERYCTRL enumeration stopped: non-increasing id=0x{:08x} previous=0x{previous_id:08x}",
+                            control.id
+                        );
+                        break;
+                    }
+                    log_msg!(
+                        self.log,
+                        "diagnostics",
+                        "QUERYCTRL id=0x{:08x} name=`{}` type={} min={} max={} step={} default={} flags=0x{:08x}",
+                        control.id,
+                        control.name_str(),
+                        control.ctrl_type,
+                        control.minimum,
+                        control.maximum,
+                        control.step,
+                        control.default_value,
+                        control.flags
+                    );
+                    previous_id = control.id;
+                    next_id = control.id | v4l2::V4L2_CTRL_FLAG_NEXT_CTRL;
+                    enumerated += 1;
+                }
+                Err(err) => {
+                    log_msg!(
+                        self.log,
+                        "diagnostics",
+                        "QUERYCTRL NEXT_CTRL unavailable after {enumerated} entries errno={:?} error={err}",
+                        err.raw_os_error()
+                    );
+                    break;
+                }
+            }
+        }
+
+        if enumerated == 0 {
+            log_msg!(
+                self.log,
+                "diagnostics",
+                "QUERYCTRL NEXT_CTRL unsupported; probing exact published RTC6226 control descriptors"
+            );
+            for &(offset, name) in RTC6226_CONTROL_AUDIT {
+                let id = qcom_controls::V4L2_PRIVATE_BASE + offset;
+                match self.v4l2.dev.query_ctrl(fd, id) {
+                    Ok(control) => log_msg!(
+                        self.log,
+                        "diagnostics",
+                        "QUERYCTRL exact name={name} id=0x{:08x} driver_name=`{}` type={} min={} max={} step={} default={} flags=0x{:08x}",
+                        control.id,
+                        control.name_str(),
+                        control.ctrl_type,
+                        control.minimum,
+                        control.maximum,
+                        control.step,
+                        control.default_value,
+                        control.flags
+                    ),
+                    Err(err) => log_msg!(
+                        self.log,
+                        "diagnostics",
+                        "QUERYCTRL exact name={name} id=0x{id:08x} unavailable errno={:?}",
+                        err.raw_os_error()
+                    ),
+                }
+            }
+        }
+
         for &(offset, name) in RTC6226_CONTROL_AUDIT {
             let id = qcom_controls::V4L2_PRIVATE_BASE + offset;
             match self.v4l2.dev.get_ctrl(fd, id) {
