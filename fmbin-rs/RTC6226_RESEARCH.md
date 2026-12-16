@@ -39,12 +39,12 @@ The device-level baseline is real: RTC6226 support was introduced in [PR #100](h
 | Volume | Standard V4L2 audio volume, 0..15 |
 | Soft mute / de-emphasis / signal threshold | Implemented through supported driver controls |
 | Antenna control | ABI command is exposed and sent best-effort; inspected Sony driver accepts it as a no-op |
-| Notch filter | Unsupported |
+| Notch filter / spur rejection | Unsupported in the inspected RTC6226 driver |
 | `AF_JUMP` / auto-AF enable | ABI command is exposed and sent best-effort; inspected Sony driver accepts it as a no-op |
 | `LP_MODE` | Supported as background RDS-interrupt reduction; toggles `RDSIRQEN`, not tuner power |
 | RSSI | Raw driver value is available; UI calibration is not established by source inspection |
 
-A stale persisted notch preference must not be sent to RTC6226. The notch control remains unavailable for this backend. `LP_MODE` is exposed with an RTC6226-specific label as background RDS-interrupt reduction: it clears `RDSIRQEN` but leaves RDS decoding enabled; it may reduce host wakeups, but tuner-current savings are unverified. Antenna, Auto AF, and soft-mute are optional commands: startup attempts them, but a rejected optional control must not prevent radio reception.
+A stale persisted notch preference must not be sent to RTC6226. The Iris notch control is not implemented by the RTC6226 driver; the similarly named RTC6226 spur controls are declared but not handled by the inspected `vidioc_s_ctrl` implementation. The app's recording PCM path is not inline with Xperia's direct HAL playback, so a filter there would not affect live listening. Do not write undocumented tuner registers or claim a software workaround. `LP_MODE` is exposed with an RTC6226-specific label as background RDS-interrupt reduction: it clears `RDSIRQEN` but leaves RDS decoding enabled; it may reduce host wakeups, but tuner-current savings are unverified. Antenna, Auto AF, and soft-mute are optional commands: startup attempts them, but a rejected optional control must not prevent radio reception.
 
 ## Host regression coverage
 
