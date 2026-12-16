@@ -39,6 +39,7 @@ public class StorageTest {
                     "recording_path_description",
                     "pref_info_version",
                     "pref_about",
+                    "pref_export_diagnostics",
                     "app_language"
             ))
     );
