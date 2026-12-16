@@ -38,13 +38,13 @@ The device-level baseline is real: RTC6226 support was introduced in [PR #100](h
 | Stereo status | Read from `rxsubchans` |
 | Volume | Standard V4L2 audio volume, 0..15 |
 | Soft mute / de-emphasis / signal threshold | Implemented through supported driver controls |
-| Antenna control | Driver accepts the control as a no-op; app skips it |
+| Antenna control | ABI command is exposed and sent best-effort; inspected Sony driver accepts it as a no-op |
 | Notch filter | Unsupported |
-| `AF_JUMP` / auto-AF enable | Driver's `AF_JUMP` is a no-op; enabling auto-AF is reported unsupported |
+| `AF_JUMP` / auto-AF enable | ABI command is exposed and sent best-effort; inspected Sony driver accepts it as a no-op |
 | `LP_MODE` | Not a true low-power mode; toggles RDS interrupts |
 | RSSI | Raw driver value is available; UI calibration is not established by source inspection |
 
-A stale persisted auto-AF or low-power preference must not prevent RTC6226 startup. The backend treats the disabled/default setting as a successful no-op and rejects unsupported enable requests.
+A stale persisted notch or low-power preference must not be sent to RTC6226. The Android UI hides those controls for this backend. Antenna, Auto AF, and soft-mute are optional commands: startup attempts them, but a rejected optional control must not prevent radio reception.
 
 ## Host regression coverage
 
@@ -60,7 +60,7 @@ The RTC6226 tests cover:
 - stale AF events whose origin frequency differs from the current station;
 - valid empty AF lists and rejection of wrapped/out-of-range AF frequencies;
 - avoidance of Qualcomm-only ODA group-filter controls;
-- rejection/no-op behavior for unsupported RTC6226 controls;
+- dispatch and best-effort handling for RTC6226 antenna / Auto AF controls, plus rejection of controls with no RTC6226 implementation;
 - driver `EVT_ERROR` terminating an active search;
 - bounded DQBUF staging;
 - rejection of malformed or truncated search-list payloads.
