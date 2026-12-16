@@ -1523,7 +1523,7 @@ impl Backend for V4l2QcomBackend {
         let max_antenna = if self.core.variant == QcomVariant::Rtc6226 {
             1
         } else {
-            u8::MAX as i32
+            i32::from(u8::MAX)
         };
         if !(0..=max_antenna).contains(&antenna) {
             return Err(ERR_INVALID_ANTENNA);
