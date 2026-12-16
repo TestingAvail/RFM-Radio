@@ -854,3 +854,19 @@ fn rtc6226_search_list_decodes_big_endian_offsets_from_band_lower_edge() {
     );
     backend.shutdown();
 }
+
+#[test]
+fn rtc6226_raw_rssi_maps_to_relative_ui_range_without_signed_wraparound() {
+    assert_eq!(super::rtc6226_raw_rssi_to_ui_proxy(0), -110);
+    assert_eq!(super::rtc6226_raw_rssi_to_ui_proxy(1), -110);
+    assert_eq!(super::rtc6226_raw_rssi_to_ui_proxy(128), -80);
+    assert_eq!(super::rtc6226_raw_rssi_to_ui_proxy(255), -50);
+    assert_eq!(super::rtc6226_raw_rssi_to_ui_proxy(256), -50);
+    assert!(
+        (0..=255).all(|raw| {
+            let value = super::rtc6226_raw_rssi_to_ui_proxy(raw);
+            (-110..=-50).contains(&value)
+        }),
+        "all raw RSSI values must map monotonically into the UI proxy range"
+    );
+}
