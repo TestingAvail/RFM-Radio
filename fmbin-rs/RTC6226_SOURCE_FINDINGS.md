@@ -27,7 +27,7 @@ The audited driver revision rejects DQBUF lengths above `STD_BUF_SIZE`; one publ
 
 ### LP_MODE is an interrupt control
 
-In the common driver, `LP_MODE=1` clears `SYSCFG_CSR0_RDSIRQEN`; `LP_MODE=0` sets it. It does not call the power-down path. The app must not describe this control as actual tuner low-power operation.
+In the common driver, `LP_MODE=1` clears `SYSCFG_CSR0_RDSIRQEN`; `LP_MODE=0` sets it. It does not call the power-down path. The app must not describe this control as actual tuner low-power operation. It is nevertheless a usable background interrupt-throttling control: keep it available under an RTC6226-specific label, explain that RDS text updates may pause, and do not claim measured tuner-current savings.
 
 ### Controls whose effects depend on the kernel driver
 
@@ -64,7 +64,7 @@ The driver can emit `RTC6226_EVT_ERROR` on seek/scan failure or timeout. The use
 - The RTC6226 path has real-device history and should not be described as untested from scratch.
 - Host tests validate userspace ABI handling and error-state transitions, not RF sensitivity, audio quality, RDS reception in weak-signal conditions, or exact RSSI calibration.
 - AF list extraction is not the same feature as automatic AF station switching.
-- `LP_MODE` is not a tuner power-saving implementation; the Android low-power preference is disabled for RTC6226 rather than sending a misleading command.
+- `LP_MODE` is not a tuner power-down implementation. The Android preference may expose it as background RDS-interrupt reduction, with a clear warning that RDS text updates may pause and that tuner-current savings are unverified.
 - The kernel search-list overflow and AF accumulator concerns are driver-side risks; userspace must not claim to have fixed them.
 
 
@@ -95,7 +95,7 @@ The current RTC6226 preference matrix is intentionally based on the command ABI 
 | Notch filter | Hidden | Header ID is in the IRIS-specific control range; no RTC6226 `s_ctrl` case |
 | Antenna | Exposed; command sent best-effort | `ANTENNA` ABI exists; Sony SM8450 source accepts it as a no-op |
 | Signal threshold | Exposed | `SIGNAL_TH` calls `rtc6226_set_rssi_threshold()` |
-| Low-power mode | Hidden | `LP_MODE` only gates RDS interrupts; it is not tuner power saving |
+| Background RDS interrupt reduction | Exposed with RTC6226-specific wording | `LP_MODE` gates RDS interrupts; tuner-current savings are unverified |
 | Auto AF | Exposed; command sent best-effort | `AF_JUMP` ABI exists; Sony SM8450 source accepts it as a no-op |
 | Region / band | Exposed | Uses standard `VIDIOC_S_TUNER` range fields; readback is verified |
 | Channel spacing | Exposed | RTC6226 `SPACING` control updates the hardware spacing register |
