@@ -1310,15 +1310,7 @@ impl Backend for V4l2QcomBackend {
             return self.core.rollback_enable(e);
         }
 
-        if self.core.variant == QcomVariant::Rtc6226 && config.auto_af {
-            // The preference may have been persisted on a different tuner. The
-            // RTC6226 driver accepts AF_JUMP as a no-op, so ignore it at startup.
-            log_msg!(
-                self.core.log,
-                "af",
-                "auto AF requested but unsupported by RTC6226; ignoring"
-            );
-        } else if let Err(e) = self.set_auto_af(config.auto_af) {
+        if let Err(e) = self.set_auto_af(config.auto_af) {
             return self.core.rollback_enable(e);
         }
 
