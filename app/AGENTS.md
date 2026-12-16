@@ -21,6 +21,7 @@ Debug application id: `com.vlad805.fmradio.dev`.
 | `service/fm/implementation/` | `NativeTunerController`, `TunerCommandFormat` |
 | `service/recording/` | `PcmFormat`, `RecordingListener`, `RecordingResult`, WAV/MP3/Opus recording, RDS snapshots, storage |
 | `fragments/` | `PreferencesFragment` — declarative `res/xml/preferences.xml` + backend capability annotations (unsupported/uncertain tuner controls remain visible and are labeled experimental; the active driver may ignore them) |
+| `helper/DiagnosticsExporter.java` | Read-only diagnostic ZIP: filtered root Logcat, recent kernel dmesg, FM V4L2 sysfs/device metadata, app/device build and tuner preference snapshot; shared through the existing FileProvider cache path |
 | `view/` | `RadioUIView`, `FrequencyDialView`, `WaveformView`, `FavoritesView`, `SignalStrength`, adapters |
 | `models/`, `helper/`, `enums/`, `preferences/` | JSON models, utilities, `TunerDriver` enum (with backend capability flags), `BandUtils` |
 
@@ -270,3 +271,8 @@ For Qualcomm V4L2, `jump` also updates the displayed frequency through the
 Deep reference: `ARCHITECTURE.md` (same directory) — full package map,
 per-class details, notification ids, recording data flow, settings table,
 dead-code inventory.
+
+
+## FM Diagnostics
+
+The Info settings screen exposes `pref_export_diagnostics`. It collects on a worker thread and shares a ZIP containing filtered `RFM-QCOM`/`RFM-DIAG`/Shell and Android error logs, bounded dmesg, radio V4L2 sysfs identity, and non-sensitive build/tuner settings. It does not stop radio playback, clear log buffers, or collect audio/recording files, contacts, messages, account data, or arbitrary user files. Review archives before sharing because logs can include station metadata and kernel/device identifiers.
