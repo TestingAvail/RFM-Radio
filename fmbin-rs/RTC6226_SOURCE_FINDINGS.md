@@ -9,6 +9,7 @@ Primary references:
 - [RTC6226 common driver, kernel/msm commit 7234d852](https://android.googlesource.com/kernel/msm/+/7234d8527f6dfeb3e828c1e53e4b11a18d1aabe2/drivers/media/radio/rtc6226/radio-rtc6226-common.c)
 - [RTC6226 header in an Android kernel-modules tree](https://android.googleid.googlesource.com/kernel/msm-modules/bt/+/refs/heads/android-msm-eos-5.15-tm-wear-kr3-pixel-watch/rtc6226/radio-rtc6226.h)
 - [RTC6226 common driver revision with 128-byte DQBUF check](https://android.googlesource.com/kernel/msm/+/b12578d7731ada3b0477db98b1257e4fa537b97b/drivers/media/radio/rtc6226/radio-rtc6226-common.c)
+- [Sony SM8450 kernel RTC6226 driver (Xperia 1 IV / 5 IV family, lineage-24.0 branch)](https://github.com/sony-nagara/android_kernel_sony_sm8450/tree/lineage-24.0/drivers/media/radio/rtc6226)
 
 ## Confirmed ABI/driver behavior
 
@@ -30,7 +31,7 @@ In the common driver, `LP_MODE=1` clears `SYSCFG_CSR0_RDSIRQEN`; `LP_MODE=0` set
 
 ### Controls whose effects depend on the kernel driver
 
-The inspected control switch recognizes `ANTENNA` and `AF_JUMP` but groups them into a no-op success branch. This confirms that the ABI exposes these controls; it does not prove that every kernel implementation performs the requested hardware action. The app exposes and sends the controls rather than treating a no-op implementation in one public driver as proof that the RTC6226 feature is absent. Actual effect remains device-driver dependent and must be verified on each target.
+The inspected public control switch recognizes `ANTENNA` and `AF_JUMP` but groups them into a no-op success branch. The Sony SM8450 kernel source also has this exact behavior. This confirms that the ABI exposes these controls; it does not prove that every kernel implementation performs the requested hardware action. The app exposes and sends the controls rather than treating a no-op implementation in one public driver as proof that the RTC6226 feature is absent. On the inspected Sony kernel source, however, the ioctl returns success without changing antenna or enabling automatic AF. Actual effect on a stock device must be confirmed against that device's running kernel.
 
 The RDS group mask/proc/data-buffer controls do not implement Qualcomm's filter semantics in the inspected implementation, so the RTC6226 backend must not rely on them for Qualcomm-style group filtering. `RDS_STD` enables RDS/STC interrupts but does not select distinct RDS-vs-RBDS decoding behavior in the inspected implementation.
 
@@ -63,7 +64,7 @@ The driver can emit `RTC6226_EVT_ERROR` on seek/scan failure or timeout. The use
 - The RTC6226 path has real-device history and should not be described as untested from scratch.
 - Host tests validate userspace ABI handling and error-state transitions, not RF sensitivity, audio quality, RDS reception in weak-signal conditions, or exact RSSI calibration.
 - AF list extraction is not the same feature as automatic AF station switching.
-- `LP_MODE` is not a tuner power-saving implementation.
+- `LP_MODE` is not a tuner power-saving implementation; the Android low-power preference is disabled for RTC6226 rather than sending a misleading command.
 - The kernel search-list overflow and AF accumulator concerns are driver-side risks; userspace must not claim to have fixed them.
 
 
@@ -82,3 +83,23 @@ The driver can emit `RTC6226_EVT_ERROR` on seek/scan failure or timeout. The use
 - Android capability flags expose antenna selection and automatic AF accordingly. This describes available command interfaces, not guaranteed hardware behavior on every OEM kernel.
 - Notch filtering remains disabled: the inspected public header places its control in an IRIS-specific block and the inspected RTC6226 `s_ctrl` has no matching implementation.
 - Classification: **command ABI and inspected driver behavior confirmed; per-device hardware effect requires device testing**.
+
+### Android preference-to-driver capability policy
+
+The current RTC6226 preference matrix is intentionally based on the command ABI and verified driver behavior, not on guesses about silicon:
+
+| Preference | RTC6226 policy | Evidence / limitation |
+|---|---|---|
+| Stereo | Exposed | `VIDIOC_G_TUNER` reports `rxsubchans`; `VIDIOC_S_TUNER` changes mono/stereo |
+| Soft mute | Exposed | `SOFT_MUTE` updates the `MPXCFG` soft-mute bit |
+| Notch filter | Hidden | Header ID is in the IRIS-specific control range; no RTC6226 `s_ctrl` case |
+| Antenna | Exposed; command sent best-effort | `ANTENNA` ABI exists; Sony SM8450 source accepts it as a no-op |
+| Signal threshold | Exposed | `SIGNAL_TH` calls `rtc6226_set_rssi_threshold()` |
+| Low-power mode | Hidden | `LP_MODE` only gates RDS interrupts; it is not tuner power saving |
+| Auto AF | Exposed; command sent best-effort | `AF_JUMP` ABI exists; Sony SM8450 source accepts it as a no-op |
+| Region / band | Exposed | Uses standard `VIDIOC_S_TUNER` range fields; readback is verified |
+| Channel spacing | Exposed | RTC6226 `SPACING` control updates the hardware spacing register |
+| Volume | Exposed | Standard `V4L2_CID_AUDIO_VOLUME` updates the hardware volume field |
+| Search-list scan | Not enabled | Public Sony/common driver has a kernel-side 20-entry bounds risk |
+
+Optional antenna, Auto AF, and soft-mute commands do not prevent radio startup if an OEM driver rejects them. This preserves basic reception on driver variants with incomplete optional-control support. A successful ioctl alone cannot prove that a no-op kernel implementation changed hardware state.
