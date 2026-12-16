@@ -24,6 +24,19 @@ public class TunerDriverCapabilitiesTest {
     }
 
     @Test
+    public void rtc6226ExposesItsV4l2CommandCapabilitiesWithoutIrisNotch() {
+        final TunerDriver driver = TunerDriver.V4L2_RTC6226;
+        assertTrue(driver.hasKnownCapabilities());
+        assertTrue(driver.supportsSoftMute());
+        assertFalse(driver.supportsNotchFilter());
+        assertTrue(driver.supportsAntenna());
+        assertTrue(driver.supportsAutoAf());
+        assertTrue(driver.supportsJapanWide());
+        assertTrue(driver.supportsStereoDetection());
+        assertEquals(95000, driver.getJapanStandardUpperKhz());
+    }
+
+    @Test
     public void exynosBackendDisablesUnsupportedFeaturesAndUsesNarrowJapanBand() {
         final TunerDriver driver = TunerDriver.V4L2_EXYNOS;
         assertTrue(driver.hasKnownCapabilities());
