@@ -63,3 +63,20 @@ The driver can emit `RTC6226_EVT_ERROR` on seek/scan failure or timeout. The use
 - AF list extraction is not the same feature as automatic AF station switching.
 - `LP_MODE` is not a tuner power-saving implementation.
 - The kernel search-list overflow and AF accumulator concerns are driver-side risks; userspace must not claim to have fixed them.
+
+
+### Notch filter control is not an RTC6226 capability in the inspected ABI
+
+- The public RTC6226 header declares `V4L2_CID_PRIVATE_RTC6226_SET_NOTCH_FILTER` at private control offset `0x28`.
+- The same header labels the range from offset `0x1e` through `0x28` as controls specific to IRIS. The notch identifier is the last control in that IRIS-specific range.
+- The inspected RTC6226 `vidioc_s_ctrl` switch has no `SET_NOTCH_FILTER` case; unrecognized controls reach the default branch and return `-EINVAL`.
+- The RTC6226 backend must therefore report notch filtering as unsupported and must not send this control. A matching numeric control ID or enum declaration is not evidence that the RTC6226 driver implements it.
+- This is a driver-ABI finding, not proof that no RTC6226 silicon revision has any internal interference-rejection capability. No public RTC6226 register-level documentation or confirmed OEM implementation was found in this audit.
+- Classification: **header/source confirmed for the inspected public driver; silicon capability and alternate OEM implementations unknown**.
+
+### UI capability flags must match backend behavior
+
+- The RTC6226 backend explicitly rejects antenna selection, automatic AF switching and notch filtering as unsupported.
+- The Android `TunerDriver.V4L2_RTC6226` capability tuple previously marked antenna selection and automatic AF as supported, leaving preferences enabled even though the backend returned `ERR_UNSUPPORTED`.
+- The capability tuple is corrected to disable antenna and automatic AF while retaining soft mute, Japan-wide band selection and stereo detection.
+- Classification: **repository behavior confirmed; UI capability mismatch corrected**.
