@@ -2,6 +2,7 @@ package com.vlad805.fmradio.fragments;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -11,7 +12,10 @@ import android.graphics.Paint;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,6 +28,7 @@ import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.os.LocaleListCompat;
 import androidx.preference.EditTextPreference;
@@ -52,6 +57,7 @@ import com.vlad805.fmradio.Utils;
 import com.vlad805.fmradio.activity.AboutActivity;
 import com.vlad805.fmradio.enums.AppTheme;
 import com.vlad805.fmradio.enums.TunerDriver;
+import com.vlad805.fmradio.helper.DiagnosticsExporter;
 import com.vlad805.fmradio.helper.ProgressDialog;
 import com.vlad805.fmradio.helper.TunerDriverDetector;
 import com.vlad805.fmradio.preferences.BandUtils;
@@ -61,6 +67,7 @@ import com.vlad805.fmradio.service.recording.RecordingStorage;
 
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -74,6 +81,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 	private static final int REQUEST_RECORD_AUDIO_FOR_PRE_ROLL = 1001;
 	private static final String KEY_ABOUT = "pref_about";
 	private static final String KEY_INFO_VERSION = "pref_info_version";
+	private static final String KEY_EXPORT_DIAGNOSTICS = "pref_export_diagnostics";
 	private static final String KEY_APP_LANGUAGE = "app_language";
 	private static final String LANGUAGE_SYSTEM = "system";
 	private static final String KEY_RECORDING_PATH_DESCRIPTION = "recording_path_description";
@@ -106,6 +114,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 
 		configureBackendCapabilities(driver);
 		configureInteractivePreferences(driver);
+		configureDiagnosticsPreference();
 	}
 
 	@Override
@@ -488,6 +497,88 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 					BuildConfig.BUILD_TYPE
 			));
 			version.setOnPreferenceClickListener(this);
+		}
+	}
+
+	private void configureDiagnosticsPreference() {
+		final Preference diagnostics = findPreference(KEY_EXPORT_DIAGNOSTICS);
+		if (diagnostics != null) {
+			diagnostics.setOnPreferenceClickListener(preference -> {
+				exportDiagnostics();
+				return true;
+			});
+		}
+	}
+
+	/** Collects bounded, filtered system/native logs without interrupting FM playback. */
+	private void exportDiagnostics() {
+		final Context appContext = requireContext().getApplicationContext();
+		mProgress = ProgressDialog.create(requireContext())
+				.text(R.string.diagnostics_export_progress)
+				.show();
+
+		final Thread worker = new Thread(() -> {
+			File archive = null;
+			Throwable failure = null;
+			try {
+				archive = DiagnosticsExporter.create(appContext);
+			} catch (final Throwable error) {
+				failure = error;
+				Log.e("RFM-DIAG", "Diagnostic export failed", error);
+			}
+
+			final File resultArchive = archive;
+			final Throwable resultFailure = failure;
+			new Handler(Looper.getMainLooper()).post(() -> {
+				if (mProgress != null) {
+					mProgress.hide();
+					mProgress = null;
+				}
+				if (!isAdded()) {
+					return;
+				}
+				if (resultFailure != null || resultArchive == null) {
+					final String reason = resultFailure != null && resultFailure.getMessage() != null
+							? resultFailure.getMessage()
+							: "Unknown error";
+					Toast.makeText(
+							requireContext(),
+							getString(R.string.diagnostics_export_error, reason),
+							Toast.LENGTH_LONG
+					).show();
+					return;
+				}
+				shareDiagnosticArchive(resultArchive);
+			});
+		}, "RfmDiagnosticsExport");
+		worker.setDaemon(true);
+		worker.start();
+	}
+
+	private void shareDiagnosticArchive(@NonNull final File archive) {
+		try {
+			final Context context = requireContext();
+			final Uri uri = FileProvider.getUriForFile(
+					context,
+					context.getPackageName() + ".fileprovider",
+					archive
+			);
+			final Intent sendIntent = new Intent(Intent.ACTION_SEND);
+			sendIntent.setType("application/zip");
+			sendIntent.putExtra(Intent.EXTRA_SUBJECT, getString(R.string.pref_info_diagnostics_title));
+			sendIntent.putExtra(Intent.EXTRA_TEXT, getString(R.string.diagnostics_export_share_text));
+			sendIntent.putExtra(Intent.EXTRA_STREAM, uri);
+			sendIntent.setClipData(ClipData.newUri(context.getContentResolver(), archive.getName(), uri));
+			sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+			startActivity(Intent.createChooser(sendIntent, getString(R.string.diagnostics_export_chooser)));
+			Log.i("RFM-DIAG", "Opened share sheet for " + archive.getName());
+		} catch (final Exception error) {
+			Log.e("RFM-DIAG", "Unable to share diagnostic archive", error);
+			Toast.makeText(
+					requireContext(),
+					getString(R.string.diagnostics_export_error, error.getMessage()),
+					Toast.LENGTH_LONG
+			).show();
 		}
 	}
 
