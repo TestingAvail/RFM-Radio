@@ -9,7 +9,6 @@ import com.vlad805.fmradio.BuildConfig;
 import com.vlad805.fmradio.Storage;
 import com.vlad805.fmradio.Utils;
 import com.vlad805.fmradio.enums.TunerDriver;
-import com.vlad805.fmradio.helper.TunerDriverDetector;
 
 import java.io.ByteArrayOutputStream;
 import java.io.BufferedWriter;
@@ -17,7 +16,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -72,8 +70,8 @@ public final class DiagnosticsExporter {
                         + "/sys/class/video4linux/radio0/device/modalias "
                         + "/sys/class/video4linux/radio0/device/driver/uevent "
                         + "; do "
-                        + "echo; echo '===== '"$f"' ====='; "
-                        + "if [ -r "$f" ]; then cat "$f" 2>&1; else echo '<unavailable>'; fi; "
+                        + "echo; echo '===== '\\\"$f\\\"' ====='; "
+                        + "if [ -r \\$f\\\"]; then cat \\$f\\\" 2>&1; else echo '<unavailable>'; fi; "
                         + "done; "
                         + "echo; echo '===== radio device nodes ====='; "
                         + "ls -l /dev/radio* /dev/video* 2>&1 | head -n 100; "
@@ -82,7 +80,7 @@ public final class DiagnosticsExporter {
                         + "echo; echo '===== selected build properties ====='; "
                         + "for p in ro.product.manufacturer ro.product.model ro.product.device "
                         + "ro.board.platform ro.boot.hardware ro.build.version.release "
-                        + "ro.build.version.sdk; do echo "$p=$(getprop "$p")"; done",
+                        + "ro.build.version.sdk; do echo \\$p=$(getprop \\$p)\\\"; done",
                 MAX_SYSFS_BYTES
         );
 
