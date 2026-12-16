@@ -192,3 +192,15 @@ A separate search found an implementation of `MPX_DCC` in the older Qualcomm Tav
 Reference: [Qualcomm Tavarua MPX_DCC channel-validation code](https://android.googlesource.com/kernel/msm/+/0e82fb22e134c8cca87e28725bbdae719b70251/drivers/media/radio/radio-tavarua.c).
 
 This gives a plausible historical meaning for the *name* MPX_DCC in Qualcomm FM code, but not proof that the RTC6226 enum entry has the same semantics. The RTC6226 driver still has no handler for its `MPX_DCC` ID. `IOVERC` and `INTDET` remain unresolved: no reliable control implementation or documented value semantics were located in the public sources searched.
+
+### RSSI is not signed RMSSI on RTC6226
+
+The inspected RTC6226 driver's `VIDIOC_G_TUNER` sets `tuner.signal` directly to `registers[RSSI] & RSSI_RSSI`, and its comment explicitly describes the field as raw `0..0xff`, with larger values meaning stronger signal. The same driver logs this register as dBµV in `rtc6226_get_freq()`. This is not the signed low-byte RMSSI representation used by Qualcomm Iris/HCI.
+
+The current shared `decode_rmssi()` conversion is therefore not semantically valid for RTC6226: values 0..127 remain positive and values 128..255 become negative, while the Android RMSSI UI expects a signed -128..127 value calibrated like dBm. This can produce misleading signal bars. The correct follow-up is a separate raw RTC6226 RSSI field and a clearly relative UI scale; do not manufacture a dBm conversion without measurements.
+
+The driver's seek threshold path divides the supplied threshold by four before writing the 4-bit threshold field. Its header defines `MIN_RSSI=0`, `MAX_RSSI=15`, and `DEFAULT_RSSI_TH=8`. The inspected range check uses `(rssi < MIN_RSSI) && (rssi > MAX_RSSI)`, which can never be true; this is a kernel-driver validation bug, not something userspace can repair. The app's current RTC presets (4, 8, 16, 24) are within the intended raw threshold scale, but the mapping must not be presented as a calibrated dBm scale.
+
+References:
+- [RTC6226 common driver: G_TUNER raw signal field and seek threshold](https://android.googlesource.com/kernel/msm/%2B/03ce931ca7831ca627405a8d231ea15cd306a72d/drivers/media/radio/rtc6226/radio-rtc6226-common.c)
+- [RTC6226 header: RSSI limits and default threshold](https://android.googleid.googlesource.com/kernel/msm-modules/bt/%2B/refs/heads/android-msm-eos-5.15-tm-wear-kr3-pixel-watch/rtc6226/radio-rtc6226.h)
