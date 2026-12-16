@@ -50,8 +50,8 @@ const RTC6226_UI_RSSI_MAX: i32 = -50;
 
 /// Converts RTC6226's unsigned raw RSSI (0..255) to the legacy relative
 /// signal-bar input range. This is deliberately not a physical dBm conversion.
-fn rtc6226_raw_rssi_to_ui_proxy(raw: u32) -> i32 {
-    let raw = raw.min(255) as i32;
+fn rtc6226_raw_rssi_to_ui_proxy(raw: i32) -> i32 {
+    let raw = raw.clamp(0, 255);
     RTC6226_UI_RSSI_MIN + (raw * (RTC6226_UI_RSSI_MAX - RTC6226_UI_RSSI_MIN) + 127) / 255
 }
 
