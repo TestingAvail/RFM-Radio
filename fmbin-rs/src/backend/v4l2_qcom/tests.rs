@@ -740,13 +740,15 @@ fn rtc6226_exposes_antenna_and_auto_af_controls_but_not_iris_notch() {
     assert_eq!(backend.set_auto_af(true), Ok(()));
     assert_eq!(backend.set_auto_af(false), Ok(()));
     assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
-    assert_eq!(backend.set_power_mode(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_power_mode(true), Ok(()));
     assert_eq!(backend.set_power_mode(false), Ok(()));
 
     let controls = dev.ctrls_written.lock().unwrap();
     assert!(controls.contains(&(qcom_controls::V4L2_CTRL_ANTENNA, 1)));
     assert!(controls.contains(&(qcom_controls::V4L2_CTRL_AF_JUMP, 1)));
     assert!(controls.contains(&(qcom_controls::V4L2_CTRL_AF_JUMP, 0)));
+    assert!(controls.contains(&(qcom_controls::V4L2_CTRL_LOW_POWER_MODE, 1)));
+    assert!(controls.contains(&(qcom_controls::V4L2_CTRL_LOW_POWER_MODE, 0)));
     assert!(
         !controls
             .iter()
