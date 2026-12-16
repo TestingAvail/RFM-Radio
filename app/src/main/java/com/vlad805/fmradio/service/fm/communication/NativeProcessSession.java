@@ -258,6 +258,7 @@ public final class NativeProcessSession {
         }
 
         try {
+            Log.v(TAG, "TX command id=" + pending.id + " command=" + pending.request.getCommand());
             writeControlRequest(pending.id, pending.request.getCommand());
         } catch (final IOException e) {
             completeWithError(pending.id, e);
@@ -282,6 +283,7 @@ public final class NativeProcessSession {
                 handleResponse(json);
                 break;
             default:
+                Log.v(TAG, "RX native event " + line);
                 eventParser.handle(json);
                 break;
         }
@@ -301,6 +303,7 @@ public final class NativeProcessSession {
                 ready = true;
             }
         }
+        Log.i(TAG, "Native bridge ready pid=" + pid + " backend=" + backend);
         readyLatch.countDown();
     }
 
@@ -321,8 +324,10 @@ public final class NativeProcessSession {
             }
         }
 
+        final String data = json.optString("data", "");
+        Log.v(TAG, "RX response id=" + id + " data=" + data);
         try {
-            pending.request.fire(json.optString("data", ""));
+            pending.request.fire(data);
         } catch (final RuntimeException e) {
             Log.e(TAG, "Native response callback failed", e);
         } finally {
@@ -390,7 +395,7 @@ public final class NativeProcessSession {
             ))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    Log.d(TAG, line);
+                    Log.d(TAG, "fmbin: " + line);
                 }
             } catch (final IOException e) {
                 synchronized (stateLock) {
@@ -446,6 +451,7 @@ public final class NativeProcessSession {
         readyLatch.countDown();
         timeoutExecutor.shutdownNow();
         closeInput();
+        Log.w(TAG, "Native process exited code=" + exitCode + " expected=" + !unexpected);
         final IOException error = new IOException("Native process exited with code " + exitCode);
         for (final Request request : failed) {
             try {
