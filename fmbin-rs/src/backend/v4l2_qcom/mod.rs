@@ -20,9 +20,7 @@ use crate::log_msg;
 use crate::protocol::state::{EventSink, MetricPatch, RadioStatePatch};
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
-use crate::radio::region::{
-    clamp_frequency_to_region, get_region_profile,
-};
+use crate::radio::region::{clamp_frequency_to_region, get_region_profile};
 use crate::radio::rmssi::decode_rmssi;
 use crate::rds::rt_plus::RtPlusContext;
 use crate::sys::android;
@@ -1318,7 +1316,11 @@ impl Backend for V4l2QcomBackend {
         if let Err(e) = self.set_auto_af(config.auto_af) {
             // AF jump is optional; a kernel may expose the control but leave it
             // unimplemented. Do not prevent normal radio playback.
-            log_msg!(self.core.log, "af", "failed to apply optional auto AF setting: {e}");
+            log_msg!(
+                self.core.log,
+                "af",
+                "failed to apply optional auto AF setting: {e}"
+            );
         }
 
         if let Err(e) = self.set_soft_mute(config.soft_mute) {
