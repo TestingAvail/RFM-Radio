@@ -357,7 +357,9 @@ public final class NativeTunerController {
                 sendCommand(new Request("set_stereo " + value));
                 break;
             case Storage.Key.TUNER_SOFT_MUTE:
-                sendCommand(new Request("set_soft_mute " + value));
+                if (mDriverKind != null && mDriverKind.supportsSoftMute()) {
+                    sendCommand(new Request("set_soft_mute " + value));
+                }
                 break;
             case Storage.Key.TUNER_NOTCH_FILTER:
                 if (mDriverKind != null && mDriverKind.supportsNotchFilter()) {
@@ -370,11 +372,13 @@ public final class NativeTunerController {
                 ));
                 break;
             case Storage.Key.TUNER_ANTENNA:
-                sendCommand(new Request("set_antenna " + value).onResponse(str -> {
-                    if (str.startsWith("ERR_UNV_ANT")) {
-                        notifyInvalidAntennaError();
-                    }
-                }));
+                if (mDriverKind != null && mDriverKind.supportsAntenna()) {
+                    sendCommand(new Request("set_antenna " + value).onResponse(str -> {
+                        if (str.startsWith("ERR_UNV_ANT")) {
+                            notifyInvalidAntennaError();
+                        }
+                    }));
+                }
                 break;
             case Storage.Key.TUNER_POWER_MODE:
                 if (mDriverKind != null && mDriverKind.supportsPowerMode()) {
@@ -382,7 +386,9 @@ public final class NativeTunerController {
                 }
                 break;
             case Storage.Key.RDS_AUTO_AF:
-                sendCommand(new Request("auto_af " + value));
+                if (mDriverKind != null && mDriverKind.supportsAutoAf()) {
+                    sendCommand(new Request("auto_af " + value));
+                }
                 break;
         }
     }
