@@ -17,6 +17,7 @@ public class TunerDriverCapabilitiesTest {
             assertTrue(driver.supportsNotchFilter());
             assertTrue(driver.supportsAntenna());
             assertTrue(driver.supportsAutoAf());
+            assertTrue(driver.supportsPowerMode());
             assertTrue(driver.supportsJapanWide());
             assertTrue(driver.supportsStereoDetection());
             assertEquals(95000, driver.getJapanStandardUpperKhz());
@@ -31,6 +32,7 @@ public class TunerDriverCapabilitiesTest {
         assertFalse(driver.supportsNotchFilter());
         assertTrue(driver.supportsAntenna());
         assertTrue(driver.supportsAutoAf());
+        assertFalse(driver.supportsPowerMode());
         assertTrue(driver.supportsJapanWide());
         assertTrue(driver.supportsStereoDetection());
         assertEquals(95000, driver.getJapanStandardUpperKhz());
@@ -44,6 +46,7 @@ public class TunerDriverCapabilitiesTest {
         assertFalse(driver.supportsNotchFilter());
         assertFalse(driver.supportsAntenna());
         assertFalse(driver.supportsAutoAf());
+        assertTrue(driver.supportsPowerMode());
         assertFalse(driver.supportsJapanWide());
         assertFalse(driver.supportsStereoDetection());
         assertEquals(90000, driver.getJapanStandardUpperKhz());
@@ -57,6 +60,7 @@ public class TunerDriverCapabilitiesTest {
         assertFalse(driver.supportsNotchFilter());
         assertFalse(driver.supportsAntenna());
         assertFalse(driver.supportsAutoAf());
+        assertFalse(driver.supportsPowerMode());
         assertFalse(driver.supportsJapanWide());
         assertFalse(driver.supportsStereoDetection());
         assertEquals(95000, driver.getJapanStandardUpperKhz());
