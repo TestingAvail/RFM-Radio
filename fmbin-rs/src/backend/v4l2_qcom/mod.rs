@@ -1449,15 +1449,8 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_power_mode(&self, low_power: bool) -> BackendResult {
-        if self.core.variant == QcomVariant::Rtc6226 {
-            // RTC6226 LP_MODE only gates RDS interrupts; it is not a tuner power mode.
-            return if low_power {
-                Err(ERR_UNSUPPORTED)
-            } else {
-                Ok(())
-            };
-        }
-
+        // RTC6226 LP_MODE gates RDS interrupts while the application is in
+        // the background. It does not power down the tuner itself.
         if self.core.command_search_busy() {
             return Err(ERR_FAILED);
         }
