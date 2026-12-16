@@ -706,7 +706,7 @@ fn rtc6226_ignores_qualcomm_only_oda_group_filter_control() {
 }
 
 #[test]
-fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
+fn rtc6226_exposes_antenna_and_auto_af_controls_but_not_iris_notch() {
     let dev = FakeV4l2::new();
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
@@ -714,13 +714,20 @@ fn rtc6226_rejects_controls_the_kernel_driver_does_not_implement() {
 
     backend.init().unwrap();
 
-    assert_eq!(backend.set_antenna(1), Err(ERR_UNSUPPORTED));
-    assert_eq!(backend.set_auto_af(true), Err(ERR_UNSUPPORTED));
+    assert_eq!(backend.set_antenna(1), Ok(()));
+    assert_eq!(backend.set_antenna(2), Err(ERR_INVALID_ANTENNA));
+    assert_eq!(backend.set_auto_af(true), Ok(()));
     assert_eq!(backend.set_auto_af(false), Ok(()));
     assert_eq!(backend.set_notch_filter(1), Err(ERR_UNSUPPORTED));
     assert_eq!(backend.set_power_mode(true), Err(ERR_UNSUPPORTED));
     assert_eq!(backend.set_power_mode(false), Ok(()));
-    assert!(dev.ctrls_written.lock().unwrap().is_empty());
+
+    let controls = dev.ctrls_written.lock().unwrap();
+    assert!(controls.contains(&(qcom_controls::V4L2_CTRL_ANTENNA, 1)));
+    assert!(controls.contains(&(qcom_controls::V4L2_CTRL_AF_JUMP, 1)));
+    assert!(controls.contains(&(qcom_controls::V4L2_CTRL_AF_JUMP, 0)));
+    assert!(!controls.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_SET_NOTCH_FILTER));
+    drop(controls);
 
     backend.shutdown();
 }
