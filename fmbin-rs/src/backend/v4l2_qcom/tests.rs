@@ -393,9 +393,16 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
                 .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_RDS_STANDARD)
         );
         assert!(
-            !written
+            written
                 .iter()
-                .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_AF_JUMP)
+                .any(|(id, value)| *id == qcom_controls::V4L2_CTRL_ANTENNA && *value == 0),
+            "RTC6226 antenna selection must be sent during startup: {written:?}"
+        );
+        assert!(
+            written
+                .iter()
+                .any(|(id, value)| *id == qcom_controls::V4L2_CTRL_AF_JUMP && *value == 1),
+            "RTC6226 auto AF must be applied during startup: {written:?}"
         );
         assert!(!written.iter().any(|(id, _)| {
             matches!(
