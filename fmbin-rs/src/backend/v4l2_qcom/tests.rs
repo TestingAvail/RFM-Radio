@@ -786,3 +786,20 @@ fn rtc6226_dqbuf_uses_bounded_kernel_buffer() {
     assert_eq!(&buffer[..bytes], &[0x11, 0x22, 0x33]);
     backend.shutdown();
 }
+
+
+#[test]
+fn rtc6226_search_list_decodes_big_endian_offsets_from_band_lower_edge() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![2, 0x00, 0x01, 0x00, 0x02]));
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev, sink, sys);
+
+    backend.init().unwrap();
+    assert_eq!(
+        backend.core.extract_search_station_list(),
+        vec![87_550, 87_600]
+    );
+    backend.shutdown();
+}
