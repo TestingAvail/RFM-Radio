@@ -55,7 +55,6 @@ fn rtc6226_raw_rssi_to_ui_proxy(raw: u32) -> i32 {
     RTC6226_UI_RSSI_MIN + (raw * (RTC6226_UI_RSSI_MAX - RTC6226_UI_RSSI_MIN) + 127) / 255
 }
 
-
 const RDS_GROUP_OPTION_RT_MASK: u8 = 0x01;
 const RDS_GROUP_OPTION_PS_MASK: u8 = 0x02;
 const RDS_GROUP_OPTION_AF_MASK: u8 = 0x04;
