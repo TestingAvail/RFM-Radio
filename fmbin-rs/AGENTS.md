@@ -33,6 +33,7 @@ Release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`,
 | `src/rds/parser.rs` | PS, RT, AF, ECC, RT+, 4A CT, 10A PTYN assembler, search-list, and raw V4L2 ECC payload parsers |
 | `src/rds/rt_plus.rs` | `RtPlusContext` — slices RT+ tags against raw EBU RadioText and tracks fields by 6-bit content type |
 | `src/sys/v4l2_abi.rs` | Mirrored Linux V4L2 UAPI structs, constants, and `VIDIOC_*` codes from NDK r29 `<linux/videodev2.h>` with compile-time size/offset assertions for 32-bit and 64-bit ABIs |
+| `src/backend/v4l2_base.rs` | Shared control access helpers; logs successful and failed V4L2 `G_CTRL` / `S_CTRL` operations for diagnostics |
 | `src/sys/v4l2.rs` | Safe `V4l2Device` trait, closed `Rtc6226Fifo` selector enum, and `RealV4l2Device` isolating all V4L2 syscalls (`ioctl`, `open`, `close`, `read`, `fcntl`, `poll`) |
 | `src/sys/signal.rs` | `SIGTERM`/`SIGHUP`/`SIGPIPE` setup, non-`SA_RESTART` `SIGUSR1` + `pthread_kill`, `_exit` |
 | `src/sys/android.rs` | `__system_property_get`/`set`, `access(X_OK)`, `system()`, cached `dlopen` for `android::AudioSystem::setForceUse` |
@@ -181,3 +182,8 @@ auto-installs `armv7-linux-androideabi`, `aarch64-linux-android`, `clippy`, and
 
 Deep vendor/protocol reverse-engineering references live in
 [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+
+## Hardware Diagnostics
+
+On RTC6226 initialization, the backend enumerates V4L2 control descriptors with read-only `VIDIOC_QUERYCTRL` (`NEXT_CTRL`, falling back to exact published IDs when enumeration is unsupported), then reads published RTC6226 private controls and standard audio controls with `VIDIOC_G_CTRL`. These probes never issue `S_CTRL` and do not infer that a readable control has a working setter or hardware effect. Native protocol commands, responses, events and stderr are routed to Android Logcat tag `RFM-QCOM` by `NativeProcessSession`.
