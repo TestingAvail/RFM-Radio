@@ -285,6 +285,13 @@
             app:key="pref_info_version"
             app:title="@string/pref_info_version_title" />
 
+        <Preference
+            app:icon="@drawable/ic_info"
+            app:key="pref_export_diagnostics"
+            app:summary="@string/pref_info_diagnostics_summary"
+            app:title="@string/pref_info_diagnostics_title"
+            app:widgetLayout="@layout/pref_widget_chevron" />
+
     </PreferenceCategory>
 
 </PreferenceScreen>
