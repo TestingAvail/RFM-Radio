@@ -352,23 +352,23 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		}
 
 		if (!driver.supportsSoftMute()) {
-			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_SOFT_MUTE));
+			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_SOFT_MUTE));
 		}
 
 		if (!driver.supportsNotchFilter()) {
-			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_NOTCH_FILTER));
+			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_NOTCH_FILTER));
 		}
 
 		if (!driver.supportsAntenna()) {
-			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_ANTENNA));
+			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_ANTENNA));
 		}
 
 		if (!driver.supportsAutoAf()) {
-			disableUnsupportedPreference(findPreference(Storage.Key.RDS_AUTO_AF));
+			hideUnsupportedPreference(findPreference(Storage.Key.RDS_AUTO_AF));
 		}
 
 		if (!driver.supportsPowerMode()) {
-			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_POWER_MODE));
+			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_POWER_MODE));
 		}
 		else if (driver == TunerDriver.V4L2_RTC6226) {
 			final SwitchPreferenceCompat powerMode = findPreference(Storage.Key.TUNER_POWER_MODE);
@@ -532,18 +532,9 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		return LANGUAGE_SYSTEM;
 	}
 
-	private void disableUnsupportedPreference(@Nullable final Preference preference) {
-		if (preference == null) {
-			return;
-		}
-		preference.setEnabled(false);
-		if (preference instanceof TwoStatePreference) {
-			final TwoStatePreference twoState = (TwoStatePreference) preference;
-			twoState.setSummaryOn(R.string.pref_not_supported_by_device);
-			twoState.setSummaryOff(R.string.pref_not_supported_by_device);
-		} else {
-			preference.setSummaryProvider(null);
-			preference.setSummary(R.string.pref_not_supported_by_device);
+	private void hideUnsupportedPreference(@Nullable final Preference preference) {
+		if (preference != null) {
+			preference.setVisible(false);
 		}
 	}
 
