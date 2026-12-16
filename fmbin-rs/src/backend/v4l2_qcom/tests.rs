@@ -758,6 +758,23 @@ fn rtc6226_exposes_antenna_and_auto_af_controls_but_not_iris_notch() {
 }
 
 #[test]
+fn iris_antenna_selection_keeps_the_full_u8_control_range() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Iris, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+    assert_eq!(backend.set_antenna(2), Ok(()));
+    assert!(dev
+        .ctrls_written
+        .lock()
+        .unwrap()
+        .contains(&(qcom_controls::V4L2_CTRL_ANTENNA, 2)));
+    backend.shutdown();
+}
+
+#[test]
 fn rtc6226_driver_error_terminates_active_search() {
     let dev = FakeV4l2::new();
     dev.push_event(Ok(vec![0])); // RADIO_READY
