@@ -70,6 +70,7 @@ public class TunerDriverCapabilitiesTest {
         assertFalse(driver.hasKnownCapabilities() && !driver.supportsNotchFilter());
         assertFalse(driver.hasKnownCapabilities() && !driver.supportsAntenna());
         assertFalse(driver.hasKnownCapabilities() && !driver.supportsAutoAf());
+        assertFalse(driver.hasKnownCapabilities() && !driver.supportsPowerMode());
         assertFalse(driver.hasKnownCapabilities() && !driver.supportsJapanWide());
         assertFalse(driver.hasKnownCapabilities() && !driver.supportsStereoDetection());
     }
