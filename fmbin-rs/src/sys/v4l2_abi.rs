@@ -108,6 +108,37 @@ pub struct V4l2Control {
     pub value: i32,
 }
 
+/// Enumerates control metadata via `VIDIOC_QUERYCTRL`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct V4l2QueryControl {
+    pub id: u32,
+    pub ctrl_type: u32,
+    pub name: [u8; 32],
+    pub minimum: i32,
+    pub maximum: i32,
+    pub step: i32,
+    pub default_value: i32,
+    pub flags: u32,
+    pub reserved: [u32; 2],
+}
+
+impl Default for V4l2QueryControl {
+    fn default() -> Self {
+        // SAFETY: All-zero representation is valid for this C POD struct.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+impl V4l2QueryControl {
+    pub fn name_str(&self) -> &str {
+        c_bytes_to_str(&self.name)
+    }
+}
+
+/// Set on queryctrl.id to enumerate the next control after the supplied ID.
+pub const V4L2_CTRL_FLAG_NEXT_CTRL: u32 = 0x8000_0000;
+
 /// Tuner range, audio mode, signal strength, and subchannel flags (`struct v4l2_tuner`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,6 +214,7 @@ pub(crate) struct V4l2Buffer {
 }
 
 pub(crate) const VIDIOC_QUERYCAP: u32 = ior(b'V', 0, size_of::<V4l2Capability>());
+pub(crate) const VIDIOC_QUERYCTRL: u32 = iowr(b'V', 36, size_of::<V4l2QueryControl>());
 pub(crate) const VIDIOC_G_CTRL: u32 = iowr(b'V', 27, size_of::<V4l2Control>());
 pub(crate) const VIDIOC_S_CTRL: u32 = iowr(b'V', 28, size_of::<V4l2Control>());
 pub(crate) const VIDIOC_G_TUNER: u32 = iowr(b'V', 29, size_of::<V4l2Tuner>());
@@ -196,6 +228,8 @@ pub(crate) const VIDIOC_DQBUF: u32 = iowr(b'V', 17, size_of::<V4l2Buffer>());
 const _: () = {
     assert!(size_of::<V4l2Capability>() == 104);
     assert!(size_of::<V4l2Control>() == 8);
+    assert!(size_of::<V4l2QueryControl>() == 68);
+    assert!(VIDIOC_QUERYCTRL == 0xc044_5624);
     assert!(size_of::<V4l2Tuner>() == 84);
     assert!(size_of::<V4l2Frequency>() == 44);
     assert!(size_of::<V4l2HwFreqSeek>() == 48);
