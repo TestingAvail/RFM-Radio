@@ -83,7 +83,11 @@ impl V4l2Handle {
 
         match self.dev.set_ctrl(fd, id, value) {
             Ok(()) => {
-                log_msg!(self.log, "v4l2_ctrl", "S_CTRL id=0x{id:08x} value={value} result=ok");
+                log_msg!(
+                    self.log,
+                    "v4l2_ctrl",
+                    "S_CTRL id=0x{id:08x} value={value} result=ok"
+                );
                 true
             }
             Err(err) => {
@@ -103,7 +107,11 @@ impl V4l2Handle {
 
         match self.dev.get_ctrl(fd, id) {
             Ok(val) => {
-                log_msg!(self.log, "v4l2_ctrl", "G_CTRL id=0x{id:08x} value={val} result=ok");
+                log_msg!(
+                    self.log,
+                    "v4l2_ctrl",
+                    "G_CTRL id=0x{id:08x} value={val} result=ok"
+                );
                 Some(val)
             }
             Err(err) => {
