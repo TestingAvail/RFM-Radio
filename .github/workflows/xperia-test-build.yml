@@ -46,6 +46,24 @@ jobs:
           targets: armv7-linux-androideabi,aarch64-linux-android
           components: clippy
 
+      - name: Check Rust formatting
+        working-directory: fmbin-rs
+        run: cargo fmt --check
+
+      - name: Run Rust host tests
+        working-directory: fmbin-rs
+        run: cargo test --locked --all-targets
+
+      - name: Run Rust Clippy
+        working-directory: fmbin-rs
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Check Android Rust ABIs
+        working-directory: fmbin-rs
+        run: |
+          cargo check --locked --target armv7-linux-androideabi
+          cargo check --locked --target aarch64-linux-android
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
