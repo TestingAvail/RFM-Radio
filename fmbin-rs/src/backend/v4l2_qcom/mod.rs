@@ -700,7 +700,11 @@ impl QcomCore {
             return;
         }
         let Some(fd) = self.v4l2.fd() else {
-            log_msg!(self.log, "diagnostics", "RTC6226 control audit skipped: device is closed");
+            log_msg!(
+                self.log,
+                "diagnostics",
+                "RTC6226 control audit skipped: device is closed"
+            );
             return;
         };
 
@@ -826,7 +830,11 @@ impl QcomCore {
                 ),
             }
         }
-        log_msg!(self.log, "diagnostics", "RTC6226 read-only private-control audit completed");
+        log_msg!(
+            self.log,
+            "diagnostics",
+            "RTC6226 read-only private-control audit completed"
+        );
     }
 
     pub(crate) fn command_open(&self) -> bool {
