@@ -5,7 +5,7 @@ public enum TunerDriver {
     // The RTC6226 V4L2 ABI exposes antenna and AF_JUMP controls. Their effect
     // depends on the device's kernel driver implementation.
     V4L2_RTC6226(true, false, true, true, false, true, true, 95000),
-    V4L2_EXYNOS(false, false, false, false, false, false, true, 90000),
+    V4L2_EXYNOS(false, false, false, false, false, false, false, 90000),
     HCI_QCOM(true, true, true, true, true, true, true, 95000),
     NONE(false, false, false, false, false, false, false, 95000);
 
