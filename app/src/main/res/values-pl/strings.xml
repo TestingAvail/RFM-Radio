@@ -334,4 +334,10 @@
     <string name="onboarding_action_open_root_manager">Otwórz %1$s</string>
     <string name="onboarding_action_skip">Pomiń</string>
     <string name="onboarding_action_finish">Rozpocznij</string>
+    <string name="pref_info_diagnostics_title">Eksportuj diagnostykę FM</string>
+    <string name="pref_info_diagnostics_summary">Utwórz ZIP z filtrowanym Logcatem, informacjami o sterowniku tunera i diagnostyką jądra.</string>
+    <string name="diagnostics_export_progress">Zbieranie diagnostyki FM…</string>
+    <string name="diagnostics_export_error">Nie udało się utworzyć archiwum diagnostycznego: %1$s</string>
+    <string name="diagnostics_export_chooser">Udostępnij archiwum diagnostyczne FM</string>
+    <string name="diagnostics_export_share_text">Diagnostyka tunera FM RFM-Radio. Archiwum zawiera filtrowane logi i metadane urządzenia; sprawdź je przed udostępnieniem.</string>
 </resources>
