@@ -350,4 +350,10 @@
     <string name="onboarding_action_open_root_manager">Open %1$s</string>
     <string name="onboarding_action_skip">Skip</string>
     <string name="onboarding_action_finish">Get started</string>
+    <string name="pref_info_diagnostics_title">Export FM diagnostics</string>
+    <string name="pref_info_diagnostics_summary">Create a ZIP with filtered Logcat, tuner driver details and kernel diagnostics.</string>
+    <string name="diagnostics_export_progress">Collecting FM diagnostics…</string>
+    <string name="diagnostics_export_error">Could not create diagnostics archive: %1$s</string>
+    <string name="diagnostics_export_chooser">Share FM diagnostic archive</string>
+    <string name="diagnostics_export_share_text">RFM-Radio FM tuner diagnostics. The archive contains filtered logs and device metadata; review before sharing.</string>
 </resources>
