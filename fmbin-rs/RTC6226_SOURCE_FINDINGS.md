@@ -113,3 +113,73 @@ The current RTC6226 preference matrix is intentionally based on the command ABI 
 | Search-list scan | Not enabled | Public Sony/common driver has a kernel-side 20-entry bounds risk |
 
 Optional antenna, Auto AF, and soft-mute commands do not prevent radio startup if an OEM driver rejects them. This preserves basic reception on driver variants with incomplete optional-control support. A successful ioctl alone cannot prove that a no-op kernel implementation changed hardware state.
+
+
+## Expanded private-control audit: RTC6226 versus Qualcomm Iris
+
+This section records a wider cross-check of the RTC6226 private-control enum against public RTC6226 and Qualcomm Iris implementations. The important distinction is that the enum is a shared/extended Qualcomm V4L2 ABI namespace; an identifier being present in `radio-rtc6226.h` does not mean the RTC6226 I2C driver implements it.
+
+### Evidence set
+
+In addition to the common Android `kernel/msm` source cited above, the same RTC6226 driver family was cross-checked in public OnePlus SM8250/SM8350, Sony SM8350, Xiaomi SM8250, Samsung-derived, and Sony SM8450 source trees. These are related downstream copies of the same RichWave/Qualcomm driver lineage, not independent silicon specifications. The inspected implementations retain the same key behavior: the control switch handles a limited RTC6226 subset, accepts some controls as no-ops, and sends unrecognized IDs to `-EINVAL`.
+
+The Sony Qualcomm Iris driver was also inspected as a comparison implementation. It demonstrates what several of the similarly named controls mean in the *Iris HCI architecture*, but that implementation is not transferable to the RTC6226 I2C register interface.
+
+References:
+- [OnePlus SM8250 RTC6226 common driver](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8250/blob/cad09e061ef6cf689a4a1e54d27562e0f042236a/drivers/media/radio/rtc6226/radio-rtc6226-common.c)
+- [Sony SM8350 RTC6226 header](https://github.com/LineageOS/android_kernel_sony_sm8350/blob/a1037e6d2efeb084577e353aaebc620a53b712c8/drivers/media/radio/rtc6226/radio-rtc6226.h)
+- [Qualcomm Iris driver: notch, thresholds and spur table](https://github.com/sonyxperiadev/kernel-copyleft/blob/d8ea3965e92b86b0452cc65ba9fd6f513a8669fb/drivers/media/radio/radio-iris.c)
+- [Qualcomm FM userspace control enum](https://github.com/sonyxperiadev/vendor-qcom-opensource-fm/blob/aabbad189c592aa67facec37bb4d52eb5f991738/jni/FmConst.h)
+
+### RTC6226 control findings
+
+| RTC6226 header control | Offset | Result in inspected RTC6226 driver | Interpretation |
+|---|---:|---|---|
+| `IOVERC` | `+0x18` | No matching handler; default rejects it | Name appears only in the private enum. Exact meaning/value range not established. |
+| `INTDET` | `+0x19` | No matching handler; default rejects it | Do not equate this ID with Iris `INTF_LOW_THRESHOLD` / `INTF_HIGH_THRESHOLD`; those are separate IDs. |
+| `MPX_DCC` | `+0x1A` | No matching handler; default rejects it | MPX-related name alone does not establish a programmable DC-cancellation control. |
+| `AF_JUMP` | `+0x1B` | Explicit no-op success branch | ABI accepts the request, but this implementation does not perform an AF jump. |
+| `RSSI_DELTA` | `+0x1C` | No matching handler; default rejects it | No supported delta control established. |
+| `HLSI` | `+0x1D` | No matching handler; default rejects it | Iris has a working HLSI receive-configuration command; RTC6226 does not implement that handler in the inspected source. |
+| `SET_NOTCH_FILTER` | `+0x28` | In a header block explicitly labelled IRIS-specific; no RTC6226 handler | Not an RTC6226-supported V4L2 control in the inspected driver. |
+| `INTF_LOW_THRESHOLD` / `INTF_HIGH_THRESHOLD` | `+0x2D` / `+0x2E` | No matching RTC6226 handler; default rejects them | Iris uses these as low/high channel-interference detection thresholds via HCI. This is channel validation, not a user-facing notch-filter toggle. |
+| `SINR_THRESHOLD` / `SINR_SAMPLES` | `+0x2F` / `+0x30` | No matching RTC6226 handler; default rejects them | Iris uses them in channel-quality/validity detection; RTC6226 implementation not found. |
+| `SPUR_FREQ` | `+0x31` | No matching RTC6226 handler; default rejects it | Iris uses it to stage one spur frequency in a firmware table. |
+| `SPUR_FREQ_RMSSI` | `+0x32` | Explicit empty case / no-op | The ioctl can return success without storing or programming the value. |
+| `SPUR_SELECTION` | `+0x33` | No matching RTC6226 handler; default rejects it | Iris uses this to stage enable/disable for the corresponding spur-table entry. |
+| `UPDATE_SPUR_TABLE` | `+0x34` | No matching RTC6226 handler; default rejects it | Iris commits its staged spur table to firmware default-data storage; no RTC6226 equivalent found. |
+| `VALID_CHANNEL` | `+0x35` | No matching RTC6226 handler; default rejects it | Iris calculates channel validity using SINR and interference-detector bounds; RTC6226 equivalent not found. |
+
+The exact offsets above follow the enum sequence in the public RTC6226 header. The table describes the inspected source implementations, not a claim that the silicon itself cannot contain undocumented circuitry.
+
+### What the Iris implementation actually does
+
+The Iris source resolves some of the previously ambiguous names:
+
+- `SET_NOTCH_FILTER` calls `hci_set_notch_filter()`, which sends a one-byte enable/value through the Iris FM receive-control HCI opcode `HCI_OCF_FM_EN_NOTCH_CTRL`. This is a firmware/HCI command path, not an RTC6226 I2C register write.
+- `HLSI` reads the current receive configuration, updates its HLSI field, then writes the receive configuration back through Iris HCI.
+- `INTF_LOW_THRESHOLD` and `INTF_HIGH_THRESHOLD` read the channel-detection thresholds, update one bound, then write the complete threshold structure through Iris HCI.
+- `SINR_THRESHOLD` and `SINR_SAMPLES` use the same Iris channel-detection-threshold structure.
+- Iris `SPUR_FREQ`, `SPUR_FREQ_RMSSI`, and `SPUR_SELECTION` stage frequency, RMSSI threshold, and enable state in parallel arrays. `UPDATE_SPUR_TABLE` writes entries in groups of up to five using the `CKK_SPUR` default-data mode. Each programmed entry contains a spur frequency, enable/disable value, and RMSSI threshold.
+
+This confirms that the names are not meaningless in the Iris ecosystem. It does **not** establish that RTC6226 supports the same firmware commands, register layout, value ranges, or table format. The RTC6226 common driver does not bridge these controls to the Iris HCI transport.
+
+### IOVER C / INTDET / MPX_DCC: remaining uncertainty
+
+Searches across the public RTC6226 driver/header copies and the public Sony Qualcomm FM userspace/kernel sources did not reveal a reliable implementation or documented value semantics for the RTC6226 enum entries `IOVERC`, `INTDET`, or `MPX_DCC`. They remain unresolved ABI names, not implementation candidates. In particular:
+- `INTDET` must not be conflated with the Iris channel-detection threshold controls.
+- `MPX_DCC` must not be assumed to be a user-adjustable MPX DC-removal switch.
+- `IOVERC` must not be assigned a guessed meaning from its abbreviation.
+
+No RTC6226 register map, command payload specification, or OEM handler was found that would justify sending these IDs or synthesizing I2C writes.
+
+### Updated conclusion
+
+The public evidence is now strong enough to say:
+1. The RTC6226 header contains a number of shared/legacy/private control names that are not implemented by the inspected RTC6226 driver.
+2. Some are explicit no-ops; many fall through to `-EINVAL`.
+3. Iris has real implementations for notch filtering, interference thresholds, channel validation, and spur-table programming, but they use a separate HCI/firmware protocol.
+4. There is still no public evidence that those Iris commands map to RTC6226 registers or are supported by RTC6226 silicon.
+5. The app must keep these controls out of the RTC6226 UI/backend until RichWave documentation or an actual RTC6226 OEM implementation establishes the protocol. Do not copy Iris command IDs/payloads into the RTC6226 I2C backend.
+
+This is a broad public-source audit, not a mathematically exhaustive search of private OEM repositories or confidential RichWave documentation. The exact stock Xperia kernel binary/source and a RichWave register/programming manual would be the next authoritative evidence sources.
