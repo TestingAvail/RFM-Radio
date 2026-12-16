@@ -37,7 +37,7 @@ The RDS group mask/proc/data-buffer controls do not implement Qualcomm's filter 
 
 ### Signal and stereo fields
 
-`G_TUNER` returns the driver's RSSI register as a raw 0..255 value and reports stereo through `rxsubchans`. The driver comment describes RSSI as a raw register range, not a calibrated negative dBm value. The app's current signed conversion is retained for compatibility, but its physical calibration remains unknown.
+`G_TUNER` returns the driver's RSSI register as a raw 0..255 value and reports stereo through `rxsubchans`. The driver comment describes RSSI as a raw register range, not a calibrated negative dBm value. The app maps the unsigned raw 0..255 value to a relative signal-bar proxy; this is not a calibrated dBm/dBµV measurement.
 
 ## Open kernel-side risks
 
@@ -210,3 +210,10 @@ References:
 The app now treats `V4L2_TUNER.signal` as an unsigned RTC6226 raw RSSI value instead of decoding its high bit as a sign bit. For the existing signal-bar UI only, raw 0..255 is mapped monotonically into the legacy bar input interval -110..-50. This is a relative display proxy, **not** a calibrated dBm or dBµV measurement. The seek threshold remains a separate tuner-side control and is not affected by this presentation mapping.
 
 The RTC6226 hardware search-list FIFO decoder is also now connected to the active search result event: when the driver emits `NEW_SRCH_LIST` during an active scan, the decoded frequencies are delivered as the completed station list instead of being logged and discarded. The normal `SCAN_NEXT` flow remains the safe fallback. The app still does not start `SCAN_FOR_STRONG` automatically because inspected driver revisions write into a fixed station array without checking its capacity; the `SRCH_CNT` control is accepted as a no-op in the inspected source, so it cannot be relied on to cap that array.
+
+
+## Device-side diagnostic audit
+
+The current diagnostic build performs a read-only control audit when the RTC6226 backend initializes. It first tries `VIDIOC_QUERYCTRL` with `V4L2_CTRL_FLAG_NEXT_CTRL` to obtain actual driver-advertised control names, types, ranges, defaults and flags. If that enumeration is unsupported, it queries descriptors for the known control IDs individually. It then issues `VIDIOC_G_CTRL` for the published RTC6226 control IDs and standard audio volume/mute/power controls, logging returned values or errno. It never writes these experimental controls. A `G_CTRL` or `QUERYCTRL` success proves only that the driver answered that query; it does not prove a matching setter exists or that the hardware feature works.
+
+The Android app's Info settings screen can export a bounded ZIP containing filtered Logcat, recent `dmesg`, FM-related sysfs/device metadata, app/device build metadata, and tuner preferences. The capture is read-only, does not clear Logcat, and does not stop FM playback. Logcat filter includes `RFM-QCOM` (native backend trace), `RFM-DIAG`, Shell, AndroidRuntime errors and ActivityManager warnings. The archive intentionally excludes audio and recording content.
