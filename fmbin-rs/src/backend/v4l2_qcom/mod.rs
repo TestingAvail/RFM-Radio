@@ -52,8 +52,7 @@ const RTC6226_UI_RSSI_MAX: i32 = -50;
 /// signal-bar input range. This is deliberately not a physical dBm conversion.
 fn rtc6226_raw_rssi_to_ui_proxy(raw: u32) -> i32 {
     let raw = raw.min(255) as i32;
-    RTC6226_UI_RSSI_MIN
-        + (raw * (RTC6226_UI_RSSI_MAX - RTC6226_UI_RSSI_MIN) + 127) / 255
+    RTC6226_UI_RSSI_MIN + (raw * (RTC6226_UI_RSSI_MAX - RTC6226_UI_RSSI_MIN) + 127) / 255
 }
 
 
