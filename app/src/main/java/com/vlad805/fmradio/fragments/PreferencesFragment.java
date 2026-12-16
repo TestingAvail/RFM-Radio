@@ -366,6 +366,10 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		if (!driver.supportsAutoAf()) {
 			disableUnsupportedPreference(findPreference(Storage.Key.RDS_AUTO_AF));
 		}
+
+		if (!driver.supportsPowerMode()) {
+			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_POWER_MODE));
+		}
 	}
 
 	private void configureInteractivePreferences(final TunerDriver driver) {
