@@ -99,3 +99,6 @@ The Sony Qualcomm Iris driver provides a useful contrast: it implements `SET_NOT
 | `AF_JUMP`, `ANTENNA` | Existing best-effort ABI policy retained | The inspected RTC6226 driver accepts these as no-ops; per-device effect remains unverified. |
 
 The audit does not prove that the RTC6226 chip has no internal interference rejection. It proves only that no public RTC6226 driver/register implementation for these controls was found. Do not port Iris HCI opcodes, Iris spur-table payloads, or guessed register writes into the RTC6226 backend. See [RTC6226_SOURCE_FINDINGS.md](RTC6226_SOURCE_FINDINGS.md) for the control-by-control source audit and references.
+
+
+A related legacy Qualcomm Tavarua driver uses `MPX_DCC` as a measured signed MPX DC-component value for channel validation (including comparison of current and adjacent channels), read through its own XFR/peek-poke interface. That is a diagnostic/validity measurement in a different driver architecture, not evidence of an RTC6226 notch/DC-cancellation control. The RTC6226 `MPX_DCC` ID remains unimplemented in the inspected RTC6226 driver. `IOVERC` and `INTDET` remain unresolved.
