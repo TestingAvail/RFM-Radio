@@ -20,7 +20,7 @@ Debug application id: `com.vlad805.fmradio.dev`.
 | `service/fm/communication/` | `NativeProcessSession`, `NativeEventParser`, `Request` |
 | `service/fm/implementation/` | `NativeTunerController`, `TunerCommandFormat` |
 | `service/recording/` | `PcmFormat`, `RecordingListener`, `RecordingResult`, WAV/MP3/Opus recording, RDS snapshots, storage |
-| `fragments/` | `PreferencesFragment` — declarative `res/xml/preferences.xml` + backend capability gating (unsupported backend-specific controls are hidden) |
+| `fragments/` | `PreferencesFragment` — declarative `res/xml/preferences.xml` + backend capability annotations (unsupported/uncertain tuner controls remain visible and are labeled experimental; the active driver may ignore them) |
 | `view/` | `RadioUIView`, `FrequencyDialView`, `WaveformView`, `FavoritesView`, `SignalStrength`, adapters |
 | `models/`, `helper/`, `enums/`, `preferences/` | JSON models, utilities, `TunerDriver` enum (with backend capability flags), `BandUtils` |
 
