@@ -45,6 +45,17 @@ const RTC6226_TUNER_PROBE_MAX_ATTEMPTS: usize = 10;
 const EVENT_THREAD_STOP_MAX_ATTEMPTS: usize = 100;
 const EVENT_THREAD_STOP_POLL_US: u64 = 10_000;
 const DEFAULT_LEGACY_TUNE_POWER_LEVEL: i32 = 7;
+const RTC6226_UI_RSSI_MIN: i32 = -110;
+const RTC6226_UI_RSSI_MAX: i32 = -50;
+
+/// Converts RTC6226's unsigned raw RSSI (0..255) to the legacy relative
+/// signal-bar input range. This is deliberately not a physical dBm conversion.
+fn rtc6226_raw_rssi_to_ui_proxy(raw: u32) -> i32 {
+    let raw = raw.min(255) as i32;
+    RTC6226_UI_RSSI_MIN
+        + (raw * (RTC6226_UI_RSSI_MAX - RTC6226_UI_RSSI_MIN) + 127) / 255
+}
+
 
 const RDS_GROUP_OPTION_RT_MASK: u8 = 0x01;
 const RDS_GROUP_OPTION_PS_MASK: u8 = 0x02;
@@ -482,7 +493,14 @@ impl QcomCore {
             return None;
         }
 
-        let rmssi = decode_rmssi(tuner.signal);
+        let rmssi = match self.variant {
+            QcomVariant::Iris => decode_rmssi(tuner.signal),
+            // RTC6226 reports an unsigned 8-bit RSSI value (0..255), not
+            // Qualcomm's signed RMSSI. Until a device-specific dBµV
+            // calibration is available, map it only to the existing relative
+            // signal-bar range. This value is a UI proxy, not dBm/RMSSI.
+            QcomVariant::Rtc6226 => rtc6226_raw_rssi_to_ui_proxy(tuner.signal),
+        };
 
         if self.variant == QcomVariant::Rtc6226 {
             let stereo_available = (tuner.rxsubchans & v4l2::V4L2_TUNER_SUB_STEREO) != 0;
