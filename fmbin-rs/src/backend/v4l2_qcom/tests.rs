@@ -747,7 +747,11 @@ fn rtc6226_exposes_antenna_and_auto_af_controls_but_not_iris_notch() {
     assert!(controls.contains(&(qcom_controls::V4L2_CTRL_ANTENNA, 1)));
     assert!(controls.contains(&(qcom_controls::V4L2_CTRL_AF_JUMP, 1)));
     assert!(controls.contains(&(qcom_controls::V4L2_CTRL_AF_JUMP, 0)));
-    assert!(!controls.iter().any(|(id, _)| *id == qcom_controls::V4L2_CTRL_SET_NOTCH_FILTER));
+    assert!(
+        !controls
+            .iter()
+            .any(|(id, _)| *id == qcom_controls::V4L2_CTRL_SET_NOTCH_FILTER)
+    );
     drop(controls);
 
     backend.shutdown();
@@ -814,7 +818,6 @@ fn rtc6226_dqbuf_uses_bounded_kernel_buffer() {
     assert_eq!(&buffer[..bytes], &[0x11, 0x22, 0x33]);
     backend.shutdown();
 }
-
 
 #[test]
 fn rtc6226_search_list_decodes_big_endian_offsets_from_band_lower_edge() {
