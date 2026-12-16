@@ -855,7 +855,14 @@ impl QcomCore {
             return false;
         }
 
-        if !self.receiver_set_antenna(config.antenna) {
+        if self.variant == QcomVariant::Rtc6226 && config.antenna > 1 {
+            log_msg!(
+                self.log,
+                "setup",
+                "ignoring out-of-range persisted RTC6226 antenna value={}",
+                config.antenna
+            );
+        } else if !self.receiver_set_antenna(config.antenna) {
             // Antenna selection is an optional vendor control. Some RTC6226
             // kernels accept the ABI command without implementing its effect.
             log_msg!(
@@ -1513,7 +1520,12 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_antenna(&self, antenna: i32) -> BackendResult {
-        if !(0..=1).contains(&antenna) {
+        let max_antenna = if self.core.variant == QcomVariant::Rtc6226 {
+            1
+        } else {
+            u8::MAX as i32
+        };
+        if !(0..=max_antenna).contains(&antenna) {
             return Err(ERR_INVALID_ANTENNA);
         }
 
