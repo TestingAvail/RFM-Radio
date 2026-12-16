@@ -28,9 +28,11 @@ The audited driver revision rejects DQBUF lengths above `STD_BUF_SIZE`; one publ
 
 In the common driver, `LP_MODE=1` clears `SYSCFG_CSR0_RDSIRQEN`; `LP_MODE=0` sets it. It does not call the power-down path. The app must not describe this control as actual tuner low-power operation.
 
-### Unsupported controls are accepted as no-ops
+### Controls whose effects depend on the kernel driver
 
-The inspected control switch groups antenna, AF_JUMP, search-count and several other controls into a no-op success branch. The RDS group mask/proc/data-buffer controls also do not implement Qualcomm's filter semantics. The app therefore avoids relying on these controls. `RDS_STD` enables RDS/STC interrupts but does not select distinct RDS-vs-RBDS decoding behavior in the inspected implementation.
+The inspected control switch recognizes `ANTENNA` and `AF_JUMP` but groups them into a no-op success branch. This confirms that the ABI exposes these controls; it does not prove that every kernel implementation performs the requested hardware action. The app exposes and sends the controls rather than treating a no-op implementation in one public driver as proof that the RTC6226 feature is absent. Actual effect remains device-driver dependent and must be verified on each target.
+
+The RDS group mask/proc/data-buffer controls do not implement Qualcomm's filter semantics in the inspected implementation, so the RTC6226 backend must not rely on them for Qualcomm-style group filtering. `RDS_STD` enables RDS/STC interrupts but does not select distinct RDS-vs-RBDS decoding behavior in the inspected implementation.
 
 ### Signal and stereo fields
 
@@ -76,7 +78,7 @@ The driver can emit `RTC6226_EVT_ERROR` on seek/scan failure or timeout. The use
 
 ### UI capability flags must match backend behavior
 
-- The RTC6226 backend explicitly rejects antenna selection, automatic AF switching and notch filtering as unsupported.
-- The Android `TunerDriver.V4L2_RTC6226` capability tuple previously marked antenna selection and automatic AF as supported, leaving preferences enabled even though the backend returned `ERR_UNSUPPORTED`.
-- The capability tuple is corrected to disable antenna and automatic AF while retaining soft mute, Japan-wide band selection and stereo detection.
-- Classification: **repository behavior confirmed; UI capability mismatch corrected**.
+- The RTC6226 backend exposes the ABI commands for antenna selection and automatic AF (`ANTENNA` and `AF_JUMP`). Their actual effect depends on the target kernel driver; some inspected public revisions accept them as no-ops.
+- Android capability flags expose antenna selection and automatic AF accordingly. This describes available command interfaces, not guaranteed hardware behavior on every OEM kernel.
+- Notch filtering remains disabled: the inspected public header places its control in an IRIS-specific block and the inspected RTC6226 `s_ctrl` has no matching implementation.
+- Classification: **command ABI and inspected driver behavior confirmed; per-device hardware effect requires device testing**.
