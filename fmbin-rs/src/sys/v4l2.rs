@@ -10,7 +10,8 @@ use crate::sys::v4l2_abi;
 pub use crate::sys::v4l2_abi::{
     V4L2_BUF_TYPE_PRIVATE, V4L2_CID_AUDIO_MUTE, V4L2_CID_AUDIO_VOLUME, V4L2_CID_TUNE_POWER_LEVEL,
     V4L2_DEEMPHASIS_50_US, V4L2_DEEMPHASIS_75_US, V4L2_MEMORY_USERPTR, V4L2_TUNER_MODE_MONO,
-    V4L2_TUNER_MODE_STEREO, V4L2_TUNER_RADIO, V4L2_TUNER_SUB_STEREO, V4l2Capability, V4l2Control,
+    V4L2_TUNER_MODE_STEREO, V4L2_TUNER_RADIO, V4L2_TUNER_SUB_STEREO,
+    V4L2_CTRL_FLAG_NEXT_CTRL, V4l2Capability, V4l2Control, V4l2QueryControl,
     V4l2Frequency, V4l2HwFreqSeek, V4l2Tuner,
 };
 
@@ -61,6 +62,12 @@ pub trait V4l2Device: Send + Sync {
     fn querycap(&self, fd: i32) -> io::Result<V4l2Capability>;
     fn get_ctrl(&self, fd: i32, id: u32) -> io::Result<i32>;
     fn set_ctrl(&self, fd: i32, id: u32, value: i32) -> io::Result<()>;
+
+    /// Queries control metadata without changing the control value.
+    /// The default keeps existing mock/device adapters source-compatible.
+    fn query_ctrl(&self, _fd: i32, _id: u32) -> io::Result<V4l2QueryControl> {
+        Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP))
+    }
     fn get_tuner(&self, fd: i32, tuner: &mut V4l2Tuner) -> io::Result<()>;
     fn set_tuner(&self, fd: i32, tuner: &V4l2Tuner) -> io::Result<()>;
     fn get_frequency(&self, fd: i32, freq: &mut V4l2Frequency) -> io::Result<()>;
@@ -134,6 +141,15 @@ impl V4l2Device for RealV4l2Device {
     fn set_ctrl(&self, fd: i32, id: u32, value: i32) -> io::Result<()> {
         let mut ctrl = V4l2Control { id, value };
         unsafe { raw_ioctl(fd, v4l2_abi::VIDIOC_S_CTRL, &mut ctrl) }
+    }
+
+    fn query_ctrl(&self, fd: i32, id: u32) -> io::Result<V4l2QueryControl> {
+        let mut ctrl = V4l2QueryControl {
+            id,
+            ..V4l2QueryControl::default()
+        };
+        unsafe { raw_ioctl(fd, v4l2_abi::VIDIOC_QUERYCTRL, &mut ctrl) }?;
+        Ok(ctrl)
     }
 
     fn get_tuner(&self, fd: i32, tuner: &mut V4l2Tuner) -> io::Result<()> {
