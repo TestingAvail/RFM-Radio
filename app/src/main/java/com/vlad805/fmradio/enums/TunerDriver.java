@@ -1,18 +1,19 @@
 package com.vlad805.fmradio.enums;
 
 public enum TunerDriver {
-    V4L2_QCOM(true, true, true, true, true, true, 95000),
+    V4L2_QCOM(true, true, true, true, true, true, true, 95000),
     // The RTC6226 V4L2 ABI exposes antenna and AF_JUMP controls. Their effect
     // depends on the device's kernel driver implementation.
-    V4L2_RTC6226(true, false, true, true, true, true, 95000),
-    V4L2_EXYNOS(false, false, false, false, false, false, 90000),
-    HCI_QCOM(true, true, true, true, true, true, 95000),
-    NONE(false, false, false, false, false, false, 95000);
+    V4L2_RTC6226(true, false, true, true, false, true, true, 95000),
+    V4L2_EXYNOS(false, false, false, false, false, false, true, 90000),
+    HCI_QCOM(true, true, true, true, true, true, true, 95000),
+    NONE(false, false, false, false, false, false, false, 95000);
 
     private final boolean mSupportsSoftMute;
     private final boolean mSupportsNotchFilter;
     private final boolean mSupportsAntenna;
     private final boolean mSupportsAutoAf;
+    private final boolean mSupportsPowerMode;
     private final boolean mSupportsJapanWide;
     private final boolean mSupportsStereoDetection;
     private final int mJapanStandardUpperKhz;
@@ -22,6 +23,7 @@ public enum TunerDriver {
             final boolean supportsNotchFilter,
             final boolean supportsAntenna,
             final boolean supportsAutoAf,
+            final boolean supportsPowerMode,
             final boolean supportsJapanWide,
             final boolean supportsStereoDetection,
             final int japanStandardUpperKhz
@@ -30,6 +32,7 @@ public enum TunerDriver {
         mSupportsNotchFilter = supportsNotchFilter;
         mSupportsAntenna = supportsAntenna;
         mSupportsAutoAf = supportsAutoAf;
+        mSupportsPowerMode = supportsPowerMode;
         mSupportsJapanWide = supportsJapanWide;
         mSupportsStereoDetection = supportsStereoDetection;
         mJapanStandardUpperKhz = japanStandardUpperKhz;
@@ -59,6 +62,10 @@ public enum TunerDriver {
 
     public boolean supportsAutoAf() {
         return mSupportsAutoAf;
+    }
+
+    public boolean supportsPowerMode() {
+        return mSupportsPowerMode;
     }
 
     public boolean supportsJapanWide() {
