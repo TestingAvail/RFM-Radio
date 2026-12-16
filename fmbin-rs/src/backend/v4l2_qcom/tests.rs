@@ -766,11 +766,12 @@ fn iris_antenna_selection_keeps_the_full_u8_control_range() {
 
     backend.init().unwrap();
     assert_eq!(backend.set_antenna(2), Ok(()));
-    assert!(dev
-        .ctrls_written
-        .lock()
-        .unwrap()
-        .contains(&(qcom_controls::V4L2_CTRL_ANTENNA, 2)));
+    assert!(
+        dev.ctrls_written
+            .lock()
+            .unwrap()
+            .contains(&(qcom_controls::V4L2_CTRL_ANTENNA, 2))
+    );
     backend.shutdown();
 }
 
