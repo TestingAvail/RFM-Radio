@@ -75,3 +75,27 @@ Run locally:
 ```
 
 These host/build checks do not replace radio testing. I could not run a physical-device test from this session during this hardening pass, so the new runtime behavior still needs a device smoke test before a release.
+
+
+## Expanded audit of inherited Qualcomm private controls
+
+The RTC6226 private-control enum contains identifiers that are also found in the Qualcomm FM/Iris control namespace. They must not be treated as implemented RTC6226 features merely because the enum lists them.
+
+The public RTC6226 `vidioc_s_ctrl` implementation was compared across the Android common driver and downstream OnePlus, Sony, Xiaomi and Samsung-derived kernel trees. The relevant control switch:
+- performs register writes for supported RTC6226 controls;
+- explicitly returns success without action for several placeholder/no-op controls (including `ANTENNA`, `AF_JUMP`, and `SPUR_FREQ_RMSSI`);
+- returns `-EINVAL` for unhandled control IDs.
+
+The Sony Qualcomm Iris driver provides a useful contrast: it implements `SET_NOTCH_FILTER` as a one-byte Iris HCI receive-control command; `HLSI` through the Iris receive-configuration HCI path; interference low/high thresholds and SINR thresholds through an Iris channel-detection-threshold structure; and spur rejection through a staged table of frequency, enable flag and RMSSI threshold written with the Iris `CKK_SPUR` default-data mode. Those are Iris firmware commands, not RTC6226 I2C controls.
+
+| Control family | RTC6226 backend policy | Finding |
+|---|---|---|
+| `IOVERC`, `INTDET`, `MPX_DCC`, `RSSI_DELTA`, `HLSI` | Do not expose/send | Declared in header, no RTC6226 implementation found; semantics for some remain undocumented. |
+| `SET_NOTCH_FILTER` | Unsupported; hide preference | Explicitly within IRIS-specific header range; RTC6226 driver rejects it. Iris implementation uses HCI, not RTC6226 I2C. |
+| `INTF_LOW_THRESHOLD`, `INTF_HIGH_THRESHOLD` | Do not expose/send | Iris channel-detection thresholds; no RTC6226 handler. Not equivalent to `INTDET`. |
+| `SINR_THRESHOLD`, `SINR_SAMPLES`, `VALID_CHANNEL` | Do not expose/send | Iris channel-validity algorithm; no RTC6226 handler. |
+| `SPUR_FREQ`, `SPUR_SELECTION`, `UPDATE_SPUR_TABLE` | Do not expose/send | Iris spur-table staging/commit implementation does not exist in inspected RTC6226 driver. |
+| `SPUR_FREQ_RMSSI` | Do not expose/send | RTC6226 switch has an empty case: success does not mean the value is stored or applied. |
+| `AF_JUMP`, `ANTENNA` | Existing best-effort ABI policy retained | The inspected RTC6226 driver accepts these as no-ops; per-device effect remains unverified. |
+
+The audit does not prove that the RTC6226 chip has no internal interference rejection. It proves only that no public RTC6226 driver/register implementation for these controls was found. Do not port Iris HCI opcodes, Iris spur-table payloads, or guessed register writes into the RTC6226 backend. See [RTC6226_SOURCE_FINDINGS.md](RTC6226_SOURCE_FINDINGS.md) for the control-by-control source audit and references.
