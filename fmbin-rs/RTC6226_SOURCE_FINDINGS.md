@@ -77,6 +77,16 @@ The driver can emit `RTC6226_EVT_ERROR` on seek/scan failure or timeout. The use
 - This is a driver-ABI finding, not proof that no RTC6226 silicon revision has any internal interference-rejection capability. No public RTC6226 register-level documentation or confirmed OEM implementation was found in this audit.
 - Classification: **header/source confirmed for the inspected public driver; silicon capability and alternate OEM implementations unknown**.
 
+### Notch / spur rejection: no safe userspace implementation found
+
+A deeper audit of the public RTC6226 driver does not reveal a usable notch-filter path:
+
+- `SET_NOTCH_FILTER` is declared in the V4L2 header, but the declaration sits in the explicitly IRIS-specific private-control range. The common `vidioc_s_ctrl` switch has no matching case and returns `-EINVAL` from its default branch.
+- RTC6226 also declares vendor controls named `SPUR_FREQ`, `SPUR_SELECTION`, `UPDATE_SPUR_TABLE`, `INTF_LOW_THRESHOLD` and `INTF_HIGH_THRESHOLD`. The inspected common driver does not implement these in `vidioc_s_ctrl` either. `SPUR_FREQ_RMSSI` is explicitly accepted as a no-op.
+- The RTC6226 driver exposes a digital I2S audio path, but the Xperia Qualcomm route sends tuner audio through the audio HAL directly. The app's PCM capture path is for recording/pre-roll; it does not sit inline with normal playback. Filtering captured samples would therefore change recordings only, not what the listener hears.
+- A userspace implementation must not write guessed I2C register addresses or undocumented bitfields. That could corrupt tuner configuration or break reception. The public RTC6226 documentation available in this audit does not specify a programmable notch/spur register interface.
+
+Conclusion: do not advertise the Iris `SET_NOTCH_FILTER` as an RTC6226 feature and do not send speculative spur controls. A real hardware implementation requires a confirmed RTC6226 register map/patch sequence from RichWave or an OEM kernel implementation that actually handles these controls. A software audio notch would require changing the Xperia playback architecture to an inline PCM path and is not a safe drop-in change to the current direct HAL route.
 ### UI capability flags must match backend behavior
 
 - The RTC6226 backend exposes the ABI commands for antenna selection and automatic AF (`ANTENNA` and `AF_JUMP`). Their actual effect depends on the target kernel driver; some inspected public revisions accept them as no-ops.
@@ -92,7 +102,7 @@ The current RTC6226 preference matrix is intentionally based on the command ABI 
 |---|---|---|
 | Stereo | Exposed | `VIDIOC_G_TUNER` reports `rxsubchans`; `VIDIOC_S_TUNER` changes mono/stereo |
 | Soft mute | Exposed | `SOFT_MUTE` updates the `MPXCFG` soft-mute bit |
-| Notch filter | Hidden | Header ID is in the IRIS-specific control range; no RTC6226 `s_ctrl` case |
+| Notch filter | Unsupported | Header ID is in the IRIS-specific control range; no RTC6226 `s_ctrl` case; spur-control alternatives are also unimplemented in the inspected driver |
 | Antenna | Exposed; command sent best-effort | `ANTENNA` ABI exists; Sony SM8450 source accepts it as a no-op |
 | Signal threshold | Exposed | `SIGNAL_TH` calls `rtc6226_set_rssi_threshold()` |
 | Background RDS interrupt reduction | Exposed with RTC6226-specific wording | `LP_MODE` gates RDS interrupts; tuner-current savings are unverified |
