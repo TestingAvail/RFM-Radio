@@ -89,6 +89,10 @@ impl V4l2Capability {
     pub fn card_str(&self) -> &str {
         c_bytes_to_str(&self.card)
     }
+
+    pub fn bus_info_str(&self) -> &str {
+        c_bytes_to_str(&self.bus_info)
+    }
 }
 
 fn c_bytes_to_str(buf: &[u8]) -> &str {
