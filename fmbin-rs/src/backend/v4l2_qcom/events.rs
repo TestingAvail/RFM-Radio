@@ -389,9 +389,10 @@ impl QcomCore {
         Some(af.frequencies_khz)
     }
 
-    /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
-    /// kept for ABI inspection; do not enable search-list mode until the kernel-side
-    /// capacity issue is fixed and the exact device driver is validated.
+    /// Decodes the driver's optional hardware search-list FIFO. The regular
+    /// SCAN_NEXT flow remains the safe fallback; RTC6226 SCAN_FOR_STRONG is not
+    /// started automatically because some kernel revisions do not bound the
+    /// driver's fixed-size station array.
     pub(crate) fn extract_search_station_list(&self) -> Vec<u32> {
         let mut buf = [0u8; 100];
         let mut tuner = V4l2Tuner::default();
@@ -667,12 +668,26 @@ impl QcomCore {
                         log_msg!(self.log, "event", "search_list_available=1");
                         let list = self.extract_search_station_list();
                         let formatted = format_frequency_list_khz(&list);
+                        let scan_was_active = {
+                            let mut scan = self.scan_state.lock().unwrap();
+                            let active = scan.busy();
+                            if active {
+                                scan.reset();
+                            }
+                            active
+                        };
                         log_msg!(
                             self.log,
                             "search",
-                            "unexpected station-list result count={} frequencies_khz={formatted}",
+                            "hardware search-list result active={} count={} frequencies_khz={formatted}",
+                            scan_was_active,
                             list.len()
                         );
+                        if scan_was_active {
+                            let frequencies: Vec<i32> =
+                                list.into_iter().map(|frequency| frequency as i32).collect();
+                            self.sink.send_search_done(&frequencies);
+                        }
                     }
                     TAVARUA_EVT_NEW_AF_LIST => {
                         if let Some(list) = self.extract_rds_af_list() {
