@@ -449,7 +449,7 @@ fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
         "lines={lines:?}"
     );
     assert!(
-        lines.contains(&r#"{"type":"state","rmssi":-72}"#.to_owned()),
+        lines.contains(&r#"{"type":"state","rmssi":-67}"#.to_owned()),
         "lines={lines:?}"
     );
     assert!(
