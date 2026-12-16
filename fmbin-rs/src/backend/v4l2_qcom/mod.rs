@@ -857,15 +857,9 @@ impl QcomCore {
             return false;
         }
 
-        if self.variant != QcomVariant::Rtc6226 && !self.receiver_set_antenna(config.antenna) {
+        if !self.receiver_set_antenna(config.antenna) {
             log_msg!(self.log, "setup", "failed to change antenna");
             return false;
-        } else if self.variant == QcomVariant::Rtc6226 {
-            log_msg!(
-                self.log,
-                "setup",
-                "RTC6226 driver exposes antenna control as a no-op; skipping"
-            );
         }
 
         if !is_direct {
@@ -1514,8 +1508,8 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_antenna(&self, antenna: i32) -> BackendResult {
-        if self.core.variant == QcomVariant::Rtc6226 {
-            return Err(ERR_UNSUPPORTED);
+        if !(0..=1).contains(&antenna) {
+            return Err(ERR_INVALID_ANTENNA);
         }
 
         log_msg!(self.core.log, "setup", "set antenna={antenna}");
@@ -1654,15 +1648,6 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
-        if self.core.variant == QcomVariant::Rtc6226 {
-            // The RTC6226 kernel driver accepts AF_JUMP but implements it as a no-op.
-            return if enabled {
-                Err(ERR_UNSUPPORTED)
-            } else {
-                Ok(())
-            };
-        }
-
         log_msg!(self.core.log, "af", "set auto={}", i32::from(enabled));
 
         if self
