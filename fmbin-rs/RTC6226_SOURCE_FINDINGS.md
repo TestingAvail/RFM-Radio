@@ -183,3 +183,12 @@ The public evidence is now strong enough to say:
 5. The app must keep these controls out of the RTC6226 UI/backend until RichWave documentation or an actual RTC6226 OEM implementation establishes the protocol. Do not copy Iris command IDs/payloads into the RTC6226 I2C backend.
 
 This is a broad public-source audit, not a mathematically exhaustive search of private OEM repositories or confidential RichWave documentation. The exact stock Xperia kernel binary/source and a RichWave register/programming manual would be the next authoritative evidence sources.
+
+
+### Additional cross-check: legacy Qualcomm Tavarua MPX_DCC
+
+A separate search found an implementation of `MPX_DCC` in the older Qualcomm Tavarua/Iris-family driver (`radio-tavarua.c`). There it is not a user-adjustable notch or DC-filter switch: the driver freezes and reads a 20-bit signed MPX_DCC measurement through Qualcomm's XFR/peek-poke interface, then uses the current and adjacent-channel measurements as part of station-validity detection. This is a different Qualcomm hardware/firmware path and does not provide an RTC6226 implementation or transferable register addresses.
+
+Reference: [Qualcomm Tavarua MPX_DCC channel-validation code](https://android.googlesource.com/kernel/msm/+/0e82fb22e134c8cca87e28725bbdae719b70251/drivers/media/radio/radio-tavarua.c).
+
+This gives a plausible historical meaning for the *name* MPX_DCC in Qualcomm FM code, but not proof that the RTC6226 enum entry has the same semantics. The RTC6226 driver still has no handler for its `MPX_DCC` ID. `IOVERC` and `INTDET` remain unresolved: no reliable control implementation or documented value semantics were located in the public sources searched.
