@@ -777,7 +777,7 @@ fn rtc6226_driver_error_terminates_active_search() {
     backend.enable(&cfg).unwrap();
     assert!(backend.core.scan_state.lock().unwrap().start());
 
-    dev.push_event(Ok(vec![TAVARUA_EVT_ERROR]));
+    dev.push_event(Ok(vec![super::events::TAVARUA_EVT_ERROR]));
     for _ in 0..100 {
         if sink
             .lines()
