@@ -337,4 +337,10 @@
     <string name="onboarding_action_open_root_manager">Открыть %1$s</string>
     <string name="onboarding_action_skip">Пропустить</string>
     <string name="onboarding_action_finish">Начать работу</string>
+    <string name="pref_info_diagnostics_title">Собрать диагностику FM</string>
+    <string name="pref_info_diagnostics_summary">Создать ZIP с фильтрованным Logcat, сведениями о драйвере тюнера и диагностикой ядра.</string>
+    <string name="diagnostics_export_progress">Собираем диагностику FM…</string>
+    <string name="diagnostics_export_error">Не удалось создать архив диагностики: %1$s</string>
+    <string name="diagnostics_export_chooser">Отправить диагностический архив FM</string>
+    <string name="diagnostics_export_share_text">Диагностика FM-тюнера RFM-Radio. Архив содержит фильтрованные логи и сведения об устройстве; проверьте его перед отправкой.</string>
 </resources>
