@@ -351,23 +351,23 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		}
 
 		if (!driver.supportsSoftMute()) {
-			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_SOFT_MUTE));
+			markExperimentalPreference(findPreference(Storage.Key.TUNER_SOFT_MUTE));
 		}
 
 		if (!driver.supportsNotchFilter()) {
-			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_NOTCH_FILTER));
+			markExperimentalPreference(findPreference(Storage.Key.TUNER_NOTCH_FILTER));
 		}
 
 		if (!driver.supportsAntenna()) {
-			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_ANTENNA));
+			markExperimentalPreference(findPreference(Storage.Key.TUNER_ANTENNA));
 		}
 
 		if (!driver.supportsAutoAf()) {
-			hideUnsupportedPreference(findPreference(Storage.Key.RDS_AUTO_AF));
+			markExperimentalPreference(findPreference(Storage.Key.RDS_AUTO_AF));
 		}
 
 		if (!driver.supportsPowerMode()) {
-			hideUnsupportedPreference(findPreference(Storage.Key.TUNER_POWER_MODE));
+			markExperimentalPreference(findPreference(Storage.Key.TUNER_POWER_MODE));
 		}
 		else if (driver == TunerDriver.V4L2_RTC6226) {
 			final SwitchPreferenceCompat powerMode = findPreference(Storage.Key.TUNER_POWER_MODE);
@@ -531,9 +531,25 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		return LANGUAGE_SYSTEM;
 	}
 
-	private void hideUnsupportedPreference(@Nullable final Preference preference) {
-		if (preference != null) {
-			preference.setVisible(false);
+	private void markExperimentalPreference(@Nullable final Preference preference) {
+		if (preference == null) {
+			return;
+		}
+
+		// Keep exploratory controls visible even when the current kernel driver
+		// does not advertise or implement them. Vendor kernels may still support
+		// them; unsupported controls can remain no-ops.
+		preference.setVisible(true);
+		final String note = "Experimental: this tuner driver may ignore this setting.";
+		if (preference instanceof SwitchPreferenceCompat) {
+			final SwitchPreferenceCompat switchPreference = (SwitchPreferenceCompat) preference;
+			switchPreference.setSummaryOn(note);
+			switchPreference.setSummaryOff(note);
+		} else {
+			final CharSequence summary = preference.getSummary();
+			preference.setSummary(summary == null || summary.length() == 0
+					? note
+					: summary + "\n" + note);
 		}
 	}
 
