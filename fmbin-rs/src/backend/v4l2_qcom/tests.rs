@@ -89,6 +89,7 @@ struct FakeV4l2 {
     tuner_rxsubchans: AtomicI32,
     dqbuf_enotty: AtomicBool,
     fail_rds_on: AtomicBool,
+    fail_optional_controls: AtomicBool,
     fd_flags: AtomicI32,
     max_dqbuf_len: AtomicUsize,
     tuner_state: Mutex<v4l2::V4l2Tuner>,
@@ -106,6 +107,7 @@ impl FakeV4l2 {
             tuner_rxsubchans: AtomicI32::new(v4l2::V4L2_TUNER_SUB_STEREO as i32),
             dqbuf_enotty: AtomicBool::new(false),
             fail_rds_on: AtomicBool::new(false),
+            fail_optional_controls: AtomicBool::new(false),
             fd_flags: AtomicI32::new(libc::O_NONBLOCK),
             max_dqbuf_len: AtomicUsize::new(256),
             tuner_state: Mutex::new(v4l2::V4l2Tuner {
@@ -162,6 +164,17 @@ impl V4l2Device for FakeV4l2 {
 
         if id == qcom_controls::V4L2_CTRL_RDS_ON && self.fail_rds_on.load(Ordering::SeqCst) {
             return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+
+        if self.fail_optional_controls.load(Ordering::SeqCst)
+            && matches!(
+                id,
+                qcom_controls::V4L2_CTRL_ANTENNA
+                    | qcom_controls::V4L2_CTRL_AF_JUMP
+                    | qcom_controls::V4L2_CTRL_SOFT_MUTE
+            )
+        {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
 
         Ok(())
@@ -364,6 +377,7 @@ fn firmware_fallback_to_direct_and_rollback_on_rds_error() {
 fn rtc6226_switches_to_fifo_read_on_enotty_and_reports_rxsubchans_stereo() {
     let dev = FakeV4l2::new();
     dev.dqbuf_enotty.store(true, Ordering::SeqCst);
+    dev.fail_optional_controls.store(true, Ordering::SeqCst);
     dev.push_event(Ok(vec![0])); // RADIO_READY over FIFO read()
     let sink = RecordingEventSink::new();
     let sys = FakeQcomSysOps::direct(dev.clone());
