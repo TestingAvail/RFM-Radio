@@ -370,6 +370,14 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Pre
 		if (!driver.supportsPowerMode()) {
 			disableUnsupportedPreference(findPreference(Storage.Key.TUNER_POWER_MODE));
 		}
+		else if (driver == TunerDriver.V4L2_RTC6226) {
+			final SwitchPreferenceCompat powerMode = findPreference(Storage.Key.TUNER_POWER_MODE);
+			if (powerMode != null) {
+				powerMode.setTitle(R.string.pref_tuner_rtc6226_lp_mode);
+				powerMode.setSummaryOn(R.string.pref_tuner_rtc6226_lp_mode_on);
+				powerMode.setSummaryOff(R.string.pref_tuner_rtc6226_lp_mode_off);
+			}
+		}
 	}
 
 	private void configureInteractivePreferences(final TunerDriver driver) {
