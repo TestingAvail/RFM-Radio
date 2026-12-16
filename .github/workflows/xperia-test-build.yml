@@ -29,7 +29,6 @@ jobs:
       - name: Checkout (including native dependencies)
         uses: actions/checkout@v7
         with:
-          ref: dev
           submodules: recursive
           persist-credentials: false
 
