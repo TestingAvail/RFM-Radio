@@ -338,6 +338,10 @@ public final class NativeTunerController {
     }
 
     public void setPowerMode(final String mode) {
+        if (mDriverKind == null || !mDriverKind.supportsPowerMode()) {
+            Log.d(TAG, "Ignoring power-mode request for backend " + mDriverKind);
+            return;
+        }
         sendCommand(new Request("power_mode " + mode));
     }
 
@@ -356,7 +360,9 @@ public final class NativeTunerController {
                 sendCommand(new Request("set_soft_mute " + value));
                 break;
             case Storage.Key.TUNER_NOTCH_FILTER:
-                sendCommand(new Request("set_notch_filter " + value));
+                if (mDriverKind != null && mDriverKind.supportsNotchFilter()) {
+                    sendCommand(new Request("set_notch_filter " + value));
+                }
                 break;
             case Storage.Key.TUNER_SIGNAL_THRESHOLD:
                 sendCommand(new Request(
@@ -371,7 +377,9 @@ public final class NativeTunerController {
                 }));
                 break;
             case Storage.Key.TUNER_POWER_MODE:
-                sendCommand(new Request("power_mode " + value));
+                if (mDriverKind != null && mDriverKind.supportsPowerMode()) {
+                    sendCommand(new Request("power_mode " + value));
+                }
                 break;
             case Storage.Key.RDS_AUTO_AF:
                 sendCommand(new Request("auto_af " + value));
@@ -551,7 +559,9 @@ public final class NativeTunerController {
                 callback.onError(new Error("Failed to enable tuner: " + result));
                 return;
             }
-            if (notchFilter != Storage.DEFAULT_NOTCH_FILTER) {
+            if (mDriverKind != null
+                    && mDriverKind.supportsNotchFilter()
+                    && notchFilter != Storage.DEFAULT_NOTCH_FILTER) {
                 applyPreference(Storage.Key.TUNER_NOTCH_FILTER, String.valueOf(notchFilter));
             }
             if (!Storage.DEFAULT_SIGNAL_THRESHOLD.equals(signalThreshold)) {
