@@ -1,0 +1,23 @@
+**RFM Radio** ist ein Offline-UKW-Empfänger für Android-Geräte mit unterstützter Qualcomm-Snapdragon- oder Samsung-Exynos-S610-Radiohardware. Die App nutzt den eingebauten UKW-Tuner des Smartphones statt Sender über das Internet zu streamen.
+
+**Wichtig:**
+
+* Root-Zugriff ist erforderlich.
+* Android 6.0 oder neuer ist erforderlich.
+* Die Kompatibilität hängt von der FM-Hardware, den Herstellertreibern und der Firmware bzw. Custom-ROM ab. Ein Qualcomm-Snapdragon- oder Samsung-Exynos-Prozessor allein garantiert keine Unterstützung.
+* Unterstützte Backends sind Qualcomm V4L2 (Tavarua/Iris), Qualcomm FM HCI (libfm-hci), Richwave RTC6226 (V4L2) und Samsung Exynos S610.
+* Kabelgebundene Kopfhörer sind nicht zwingend als UKW-Antenne erforderlich (Auswahl der internen Antenne verfügbar, sofern vom Gerät unterstützt).
+
+**Funktionen:**
+
+* Live-UKW-Wiedergabe ohne Internetverbindung.
+* Manuelle Abstimmung, Hardware-Suchlauf und Bandscan über den gesamten Frequenzbereich.
+* Echtzeit-Anzeigen für Signalstärke und Stereo/Mono sowie Qualcomm-HF-Kerbfilter (Notch-Filter) zur Störunterdrückung.
+* RDS- und RBDS-Metadaten, darunter PS, RT, RT+, PTY, PTYN, CT, TP, TA, M/S, PI, ECC/Land und Alternativfrequenzen, sofern vom Sender ausgestrahlt und vom Treiber unterstützt.
+* Tuner-Regionen: Europa, USA, Japan Standard und Japan Erweitert.
+* Favoriten mit eigenen Sendernamen, mehreren Listen, Sortierung per Drag-and-Drop sowie JSON-/ZIP-Import und -Export.
+* Aufnahme als 16-Bit-PCM-WAV, MP3 (96–320 kbit/s CBR) oder Ogg Opus (48–160 kbit/s VBR) in Stereo oder Mono mit eingebetteten RDS-, Signaltelemetrie- und Wellenform-Metadaten sowie optionaler Vorlaufaufnahme (5–30 Sekunden).
+* Integrierter Aufnahmen-Browser, Player mit synchroner RDS-/Signal-Wiedergabe und Wellenform-Navigation, verlustfreier Zuschnitt und MP4-Videoexport.
+* Startbildschirm-Widgets (4×1 und 2×1).
+* Material-3-Designs (Hell, Dunkel und Systemstandard).
+* Optionale Diagnoseprotokollierung (standardmäßig deaktiviert): erfasst gefilterte FM-/Audio-Logcat-Ausgaben im RAM mit Live-Vorschau und manuellem ZIP-Export für Fehlersuche und Bugreports — es wird nichts automatisch übertragen.

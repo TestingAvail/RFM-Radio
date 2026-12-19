@@ -192,6 +192,7 @@
     <string-array name="pref_app_language_entries" translatable="false">
         <item>@string/pref_app_language_system</item>
         <item>English</item>
+        <item>Deutsch</item>
         <item>Русский</item>
         <item>Українська</item>
         <item>Polski</item>
@@ -200,6 +201,7 @@
     <string-array name="pref_app_language_values" translatable="false">
         <item>system</item>
         <item>en</item>
+        <item>de</item>
         <item>ru</item>
         <item>uk</item>
         <item>pl</item>

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="rds_program_types">
+        <item></item>
+        <item>Nachrichten</item>
+        <item>Aktuelles</item>
+        <item>Information</item>
+        <item>Sport</item>
+        <item>Bildung</item>
+        <item>Hörspiel</item>
+        <item>Kultur</item>
+        <item>Wissenschaft</item>
+        <item>Unterhaltung</item>
+        <item>Pop</item>
+        <item>Rock</item>
+        <item>Leichte Musik</item>
+        <item>Leichte Klassik</item>
+        <item>Klassik</item>
+        <item>Andere Musik</item>
+        <item>Wetter</item>
+        <item>Wirtschaft</item>
+        <item>Kinder</item>
+        <item>Gesellschaft</item>
+        <item>Religion</item>
+        <item>Call-in</item>
+        <item>Reisen</item>
+        <item>Freizeit</item>
+        <item>Jazz</item>
+        <item>Country</item>
+        <item>Landesmusik</item>
+        <item>Oldies</item>
+        <item>Folk</item>
+        <item>Dokumentation</item>
+        <item>Alarm-Test</item>
+        <item>Alarm</item>
+    </string-array>
+
+    <string-array name="rbds_program_types">
+        <item></item>
+        <item>Nachrichten</item>
+        <item>Information</item>
+        <item>Sport</item>
+        <item>Talk</item>
+        <item>Rock</item>
+        <item>Classic Rock</item>
+        <item>Adult Hits</item>
+        <item>Soft Rock</item>
+        <item>Top 40</item>
+        <item>Country</item>
+        <item>Oldies</item>
+        <item>Soft</item>
+        <item>Nostalgie</item>
+        <item>Jazz</item>
+        <item>Klassik</item>
+        <item>R&amp;B</item>
+        <item>Soft R&amp;B</item>
+        <item>Fremdsprachig</item>
+        <item>Relig. Musik</item>
+        <item>Relig. Wort</item>
+        <item>Moderation</item>
+        <item>Öffentlich</item>
+        <item>Campusradio</item>
+        <item>Spanisch Talk</item>
+        <item>Latin</item>
+        <item>Hip-Hop</item>
+        <item>Nicht belegt</item>
+        <item>Nicht belegt</item>
+        <item>Wetter</item>
+        <item>Notfall-Test</item>
+        <item>Notfall</item>
+    </string-array>
+</resources>
