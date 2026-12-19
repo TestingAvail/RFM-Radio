@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="rds_program_types">
+        <item></item>
+        <item>Новини</item>
+        <item>Актуальні події</item>
+        <item>Інформація</item>
+        <item>Спорт</item>
+        <item>Освіта</item>
+        <item>Драма</item>
+        <item>Культура</item>
+        <item>Наука</item>
+        <item>Різне</item>
+        <item>Поп</item>
+        <item>Рок</item>
+        <item>Легка музика</item>
+        <item>Легка класика</item>
+        <item>Класика</item>
+        <item>Інша музика</item>
+        <item>Погода</item>
+        <item>Фінанси</item>
+        <item>Для дітей</item>
+        <item>Суспільство</item>
+        <item>Релігія</item>
+        <item>Прямий ефір</item>
+        <item>Подорожі</item>
+        <item>Дозвілля</item>
+        <item>Джаз</item>
+        <item>Кантрі</item>
+        <item>Національна</item>
+        <item>Ретро</item>
+        <item>Фолк</item>
+        <item>Документалістика</item>
+        <item>Тест тривоги</item>
+        <item>Тривога</item>
+    </string-array>
+
+    <string-array name="rbds_program_types">
+        <item></item>
+        <item>Новини</item>
+        <item>Інформація</item>
+        <item>Спорт</item>
+        <item>Розмовне</item>
+        <item>Рок</item>
+        <item>Класичний рок</item>
+        <item>Хіти для дорослих</item>
+        <item>Софт-рок</item>
+        <item>Топ-40</item>
+        <item>Кантрі</item>
+        <item>Ретро</item>
+        <item>Спокійна музика</item>
+        <item>Ностальгія</item>
+        <item>Джаз</item>
+        <item>Класика</item>
+        <item>R&amp;B</item>
+        <item>Софт-R&amp;B</item>
+        <item>Іноземне</item>
+        <item>Реліг. музика</item>
+        <item>Реліг. передачі</item>
+        <item>Авторське</item>
+        <item>Громадське</item>
+        <item>Студентське</item>
+        <item>Іспанське розмовне</item>
+        <item>Латино</item>
+        <item>Хіп-хоп</item>
+        <item>Не призначено</item>
+        <item>Не призначено</item>
+        <item>Погода</item>
+        <item>Тест тривоги</item>
+        <item>Надзвичайна ситуація</item>
+    </string-array>
+</resources>

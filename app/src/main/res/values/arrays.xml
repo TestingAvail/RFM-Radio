@@ -193,6 +193,7 @@
         <item>@string/pref_app_language_system</item>
         <item>English</item>
         <item>Русский</item>
+        <item>Українська</item>
         <item>Polski</item>
     </string-array>
 
@@ -200,6 +201,7 @@
         <item>system</item>
         <item>en</item>
         <item>ru</item>
+        <item>uk</item>
         <item>pl</item>
     </string-array>
 </resources>
