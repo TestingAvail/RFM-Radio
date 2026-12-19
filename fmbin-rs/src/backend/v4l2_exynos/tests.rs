@@ -457,6 +457,19 @@ fn rds_worker_cannot_publish_stale_ps_after_station_reset() {
         fn send_search_done(&self, stations: &[i32]) -> bool {
             self.inner.send_search_done(stations)
         }
+
+        fn send_spectrum_point(
+            &self,
+            frequency_khz: i32,
+            rmssi: Option<i32>,
+            sinr: Option<i32>,
+        ) -> bool {
+            self.inner.send_spectrum_point(frequency_khz, rmssi, sinr)
+        }
+
+        fn send_spectrum_done(&self, cancelled: bool) -> bool {
+            self.inner.send_spectrum_done(cancelled)
+        }
     }
 
     let dev = FakeS610Device::new();
@@ -648,6 +661,59 @@ fn seek_does_not_emit_done_when_get_frequency_fails() {
     assert_eq!(
         backend.core.current_frequency_khz.load(Ordering::Acquire),
         95_000
+    );
+
+    backend.shutdown();
+}
+
+#[test]
+fn spectrum_sweeps_at_50khz_and_restores_spacing_and_frequency() {
+    let dev = FakeS610Device::new();
+    let sink = RecordingEventSink::new();
+    let backend = V4l2ExynosBackend::with_deps(dev.clone(), sink.clone());
+
+    let cfg = StartupConfig {
+        frequency_khz: 82_500,
+        region: StartupRegion::Japan, // 76000..90000 kHz -> 281 points
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: false,
+        antenna: 0,
+        auto_af: false,
+    };
+    backend.enable(&cfg).unwrap();
+    sink.take_lines();
+
+    backend.start_spectrum().unwrap();
+    while backend.core.is_search_worker_running() {
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let lines = sink.take_lines();
+    let point_count = lines
+        .iter()
+        .filter(|l| l.contains(r#""type":"spectrum_point""#))
+        .count();
+    assert_eq!(point_count, 281);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(r#"{"type":"spectrum_done","cancelled":false}"#)),
+        "lines={lines:?}"
+    );
+    // Spacing restored to 100 kHz and original frequency 82500 kHz restored.
+    assert_eq!(dev.freq_khz.load(Ordering::SeqCst), 82_500);
+    let spacing_writes: Vec<i32> = dev
+        .ctrls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(id, _)| *id == controls::S610_CID_CH_SPACING)
+        .map(|(_, v)| *v)
+        .collect();
+    assert_eq!(
+        spacing_writes.last().copied(),
+        Some(controls::S610_SPACING_100_KHZ)
     );
 
     backend.shutdown();

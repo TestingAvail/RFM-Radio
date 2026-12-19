@@ -160,6 +160,20 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
             }
 
             @Override
+            public void onSpectrumPoint(final int frequencyKhz, final int rmssi, final int sinr) {
+                if (mSignalInspector != null) {
+                    mSignalInspector.onSpectrumPoint(frequencyKhz, rmssi, sinr);
+                }
+            }
+
+            @Override
+            public void onSpectrumDone(final boolean cancelled) {
+                if (mSignalInspector != null) {
+                    mSignalInspector.onSpectrumDone(cancelled);
+                }
+            }
+
+            @Override
             public void onTunerError(@NonNull final String message) {
                 if (mScanCoordinator != null) {
                     mScanCoordinator.onTunerError(message);
@@ -167,7 +181,32 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
             }
         });
         mScanCoordinator = new StationScanCoordinator(this, mRadioClient, mFavoriteController, mToast);
-        mSignalInspector = new SignalInspectorController(this, mStorage, mRadioClient::setExtendedSignalInfo);
+        mSignalInspector = new SignalInspectorController(this, mStorage, new SignalInspectorController.Actions() {
+            @Override
+            public void setExtendedSignalInfo(final boolean enabled) {
+                mRadioClient.setExtendedSignalInfo(enabled);
+            }
+
+            @Override
+            public void startSpectrum() {
+                mRadioClient.startSpectrum();
+            }
+
+            @Override
+            public void cancelSpectrum() {
+                mRadioClient.cancelSpectrum();
+            }
+
+            @Override
+            public boolean isSpectrumActive() {
+                return mRadioClient.isSpectrumActive();
+            }
+
+            @Override
+            public void tuneToFrequency(final int frequencyKhz) {
+                mRadioClient.setFrequency(frequencyKhz);
+            }
+        });
 
         initUserInterface();
         getOnBackPressedDispatcher().addCallback(this, mFavoritesEditBackCallback);

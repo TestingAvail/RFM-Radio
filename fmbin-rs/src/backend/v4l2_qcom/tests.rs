@@ -92,6 +92,7 @@ struct FakeV4l2 {
     fail_rds_on: AtomicBool,
     reject_dwell_zero: AtomicBool,
     reject_sinr_th: AtomicBool,
+    auto_tune_event: AtomicBool,
 }
 
 impl FakeV4l2 {
@@ -109,6 +110,7 @@ impl FakeV4l2 {
             fail_rds_on: AtomicBool::new(false),
             reject_dwell_zero: AtomicBool::new(false),
             reject_sinr_th: AtomicBool::new(false),
+            auto_tune_event: AtomicBool::new(false),
         })
     }
 
@@ -196,6 +198,11 @@ impl V4l2Device for FakeV4l2 {
             .lock()
             .unwrap()
             .push(freq_to_khz(freq.frequency));
+
+        if self.auto_tune_event.load(Ordering::SeqCst) {
+            self.push_event(Ok(vec![1])); // TAVARUA_EVT_TUNE_SUCC
+        }
+
         Ok(())
     }
 
@@ -514,6 +521,138 @@ fn search_starts_from_region_upper_edge_with_wrap_around() {
     let ctrls = dev.ctrls_written.lock().unwrap().clone();
     assert!(ctrls.contains(&(qcom_controls::V4L2_CTRL_SCAN_DWELL, 0)));
     assert!(ctrls.contains(&(qcom_controls::V4L2_CTRL_SCAN_DWELL, 1)));
+
+    backend.shutdown();
+}
+
+#[test]
+fn spectrum_sweeps_50khz_and_restores_spacing_and_mute() {
+    let dev = FakeV4l2::new();
+    dev.push_event(Ok(vec![0])); // RADIO_READY
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Iris, dev.clone(), sink.clone(), sys);
+    backend.set_spectrum_timing_for_test(0, 0);
+
+    let cfg = StartupConfig {
+        frequency_khz: 101_100,
+        region: StartupRegion::Japan, // 76000..95000 kHz -> 381 points
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+    backend.enable(&cfg).unwrap();
+    dev.auto_tune_event.store(true, Ordering::SeqCst);
+    dev.ctrls_written.lock().unwrap().clear();
+    dev.freq_writes_khz.lock().unwrap().clear();
+    sink.take_lines();
+
+    backend.start_spectrum().unwrap();
+    for _ in 0..400 {
+        if !backend.core.spectrum_active.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!backend.core.spectrum_active.load(Ordering::Acquire));
+
+    let lines = sink.take_lines();
+    let points: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.contains(r#""type":"spectrum_point""#))
+        .collect();
+    assert_eq!(points.len(), 381);
+    assert!(
+        points[0].contains(r#""frequency":76000,"rmssi":-72,"sinr":14"#),
+        "first point={}",
+        points[0]
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(r#"{"type":"spectrum_done","cancelled":false}"#))
+    );
+
+    // Restores original frequency (101100 kHz), spacing (100 kHz), and unmute.
+    assert_eq!(
+        dev.freq_writes_khz.lock().unwrap().last().copied(),
+        Some(101_100)
+    );
+    let ctrls = dev.ctrls_written.lock().unwrap().clone();
+    assert!(ctrls.contains(&(
+        qcom_controls::V4L2_CTRL_CHANNEL_SPACING,
+        types::ChannelSpace::Space50Khz as i32
+    )));
+    assert_eq!(
+        ctrls
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == qcom_controls::V4L2_CTRL_CHANNEL_SPACING)
+            .map(|(_, v)| *v),
+        Some(types::ChannelSpace::Space100Khz as i32)
+    );
+    assert_eq!(
+        ctrls
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == v4l2::V4L2_CID_AUDIO_MUTE)
+            .map(|(_, v)| *v),
+        Some(types::MuteMode::NoMute as i32)
+    );
+
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_spectrum_does_not_publish_or_mutate_stereo_state() {
+    let dev = FakeV4l2::new();
+    let sink = RecordingEventSink::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+    backend.set_spectrum_timing_for_test(0, 0);
+
+    let cfg = StartupConfig {
+        frequency_khz: 82_500,
+        region: StartupRegion::Japan,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 0,
+        auto_af: false,
+    };
+    backend.enable(&cfg).unwrap();
+    backend.clear_metric_settle_for_test();
+    assert!(backend.request_signal_metric());
+    assert_eq!(
+        backend.core.rtc6226_reported_stereo.load(Ordering::Acquire),
+        1
+    );
+
+    // Flip tuner rxsubchans to mono (no STEREO bit) during spectrum sweep; neither cache nor UI stereo may change.
+    dev.tuner_rxsubchans.store(0, Ordering::SeqCst);
+    dev.auto_tune_event.store(true, Ordering::SeqCst);
+    sink.take_lines();
+
+    backend.start_spectrum().unwrap();
+    for _ in 0..400 {
+        if !backend.core.spectrum_active.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!backend.core.spectrum_active.load(Ordering::Acquire));
+
+    let lines = sink.take_lines();
+    assert!(
+        !lines.iter().any(|l| l.contains(r#""stereo""#)),
+        "RTC6226 spectrum sweep must not emit stereo patches: {lines:?}"
+    );
+    assert_eq!(
+        backend.core.rtc6226_reported_stereo.load(Ordering::Acquire),
+        1
+    );
 
     backend.shutdown();
 }

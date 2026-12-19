@@ -49,6 +49,12 @@ pub trait Backend: Send + Sync {
     fn set_spacing(&self, spacing_khz: i32) -> BackendResult;
     fn search(&self) -> BackendResult;
     fn cancel_search(&self) -> BackendResult;
+    fn start_spectrum(&self) -> BackendResult {
+        Err("ERR_UNSUPPORTED")
+    }
+    fn cancel_spectrum(&self) -> BackendResult {
+        Ok(())
+    }
     fn set_auto_af(&self, enabled: bool) -> BackendResult;
     fn set_soft_mute(&self, enabled: bool) -> BackendResult;
     fn set_notch_filter(&self, mode: i32) -> BackendResult;

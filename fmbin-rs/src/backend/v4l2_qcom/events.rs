@@ -451,6 +451,14 @@ impl QcomCore {
             let mut stop_loop = false;
 
             for &event_code in &buf[..bytes] {
+                if self.spectrum_active.load(Ordering::Acquire)
+                    && event_code != TAVARUA_EVT_RADIO_READY
+                    && event_code != TAVARUA_EVT_RADIO_DISABLED
+                    && event_code != TAVARUA_EVT_TUNE_SUCC
+                {
+                    continue;
+                }
+
                 match event_code {
                     TAVARUA_EVT_RADIO_READY => {
                         log_msg!(self.log, "event", "FM enabled");
@@ -474,6 +482,8 @@ impl QcomCore {
                         self.scan_state.lock().unwrap().reset();
                         self.scan_muted.store(false, Ordering::Release);
                         self.enabled.store(false, Ordering::Release);
+                        self.spectrum_cancel.store(true, Ordering::Release);
+                        self.spectrum_tune_cond.notify_all();
                         self.storage.lock().unwrap().state = FmTunerState::Off;
                         self.power_on_completed.store(false, Ordering::Release);
                         self.clear_direct_init_marker();
@@ -483,6 +493,12 @@ impl QcomCore {
                         break;
                     }
                     TAVARUA_EVT_TUNE_SUCC => {
+                        if self.spectrum_active.load(Ordering::Acquire) {
+                            *self.spectrum_tune_seq.lock().unwrap() += 1;
+                            self.spectrum_tune_cond.notify_all();
+                            continue;
+                        }
+
                         let freq = self.receiver_get_tuned_frequency();
                         let (seek_completed, in_scan) = {
                             let mut scan = self.scan_state.lock().unwrap();

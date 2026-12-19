@@ -139,6 +139,10 @@ impl HciCore {
                             s.scan_start_tune_failed = true;
                         }
 
+                        if s.spectrum_tune_target_khz.is_some() {
+                            s.spectrum_tune_failed = true;
+                        }
+
                         notify_event = true;
                     }
                     protocol::HCI_OP_SEARCH_STATIONS => {
@@ -202,6 +206,20 @@ impl HciCore {
 
         {
             let mut s = self.state.lock().unwrap();
+
+            if s.spectrum_active {
+                if s.spectrum_tune_target_khz == Some(freq_khz) {
+                    s.confirmed_frequency_khz = freq_khz as u32;
+                    s.current_frequency_khz = freq_khz as u32;
+                    s.spectrum_tune_target_khz = None;
+                    s.spectrum_tune_rssi = Some(st.rssi as i32);
+                    s.spectrum_tune_sinr = Some(st.sinr as i32);
+                }
+
+                drop(s);
+                self.event_cond.notify_all();
+                return;
+            }
 
             if let Some(expected_khz) = s.scan_start_tune_freq_khz {
                 if freq_khz == expected_khz {
@@ -314,7 +332,7 @@ impl HciCore {
         {
             let s = self.state.lock().unwrap();
 
-            if s.scan_active || s.seek_active {
+            if s.scan_active || s.seek_active || s.spectrum_active {
                 return;
             }
         }

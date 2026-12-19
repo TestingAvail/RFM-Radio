@@ -236,6 +236,21 @@ public class RadioClientTest {
         }
 
         @Override
+        public void startSpectrum() {
+            commands.add("startSpectrum");
+        }
+
+        @Override
+        public void cancelSpectrum() {
+            commands.add("cancelSpectrum");
+        }
+
+        @Override
+        public boolean isSpectrumActive() {
+            return false;
+        }
+
+        @Override
         public void setPowerMode(@NonNull final PowerMode mode) {
             commands.add("setPowerMode:" + mode.getValue());
         }

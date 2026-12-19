@@ -7,11 +7,16 @@
 pub mod events;
 pub mod ffi;
 pub mod protocol;
+mod spectrum;
 
 #[cfg(test)]
 mod tests;
 
+use std::sync::atomic::AtomicU64;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::backend::hci_qcom::ffi::{FmHciTransport, HciEventHandler, RealFmHciTransport};
@@ -81,6 +86,13 @@ pub(crate) struct HciState {
     pub(crate) last_scan_frequency_khz: i32,
     pub(crate) scan_result: ScanResultCollector,
 
+    pub(crate) spectrum_active: bool,
+    pub(crate) spectrum_cancel: bool,
+    pub(crate) spectrum_tune_target_khz: Option<i32>,
+    pub(crate) spectrum_tune_failed: bool,
+    pub(crate) spectrum_tune_rssi: Option<i32>,
+    pub(crate) spectrum_tune_sinr: Option<i32>,
+
     pub(crate) metric_pending: bool,
     pub(crate) metric_started_at: Option<Instant>,
 
@@ -132,6 +144,12 @@ impl HciState {
             scan_muted: false,
             last_scan_frequency_khz: 0,
             scan_result: ScanResultCollector::new(),
+            spectrum_active: false,
+            spectrum_cancel: false,
+            spectrum_tune_target_khz: None,
+            spectrum_tune_failed: false,
+            spectrum_tune_rssi: None,
+            spectrum_tune_sinr: None,
             metric_pending: false,
             metric_started_at: None,
             pending_cmd: PendingCmd::default(),
@@ -216,7 +234,11 @@ impl HciState {
     }
 
     pub(crate) fn is_rds_event_active(&self) -> bool {
-        self.enabled && !self.scan_active && !self.seek_active && !self.tune_pending
+        self.enabled
+            && !self.scan_active
+            && !self.seek_active
+            && !self.tune_pending
+            && !self.spectrum_active
     }
 }
 
@@ -231,6 +253,9 @@ pub(crate) struct HciCore {
     pub(crate) scan_tune_timeout_ms: u64,
     pub(crate) tune_pending_timeout_ms: u64,
     pub(crate) seek_timeout_ms: u64,
+    pub(crate) spectrum_settle_ms: AtomicU64,
+    pub(crate) spectrum_sample_gap_ms: AtomicU64,
+    pub(crate) spectrum_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl HciCore {
@@ -262,6 +287,9 @@ impl HciCore {
             scan_tune_timeout_ms,
             tune_pending_timeout_ms,
             seek_timeout_ms,
+            spectrum_settle_ms: AtomicU64::new(0),
+            spectrum_sample_gap_ms: AtomicU64::new(0),
+            spectrum_thread: Mutex::new(None),
         })
     }
 
@@ -530,7 +558,18 @@ impl HciQcomBackend {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_spectrum_timing_for_test(&self, settle_ms: u64, sample_gap_ms: u64) {
+        self.core
+            .spectrum_settle_ms
+            .store(settle_ms, Ordering::Release);
+        self.core
+            .spectrum_sample_gap_ms
+            .store(sample_gap_ms, Ordering::Release);
+    }
+
     pub fn shutdown_with_timeout(&self, timeout_ms: u64) -> BackendResult {
+        self.core.stop_spectrum_thread();
         let (need_off, need_wait) = {
             let mut s = self.core.state.lock().unwrap();
 
@@ -737,6 +776,8 @@ impl Backend for HciQcomBackend {
     }
 
     fn disable(&self) -> BackendResult {
+        self.core.stop_spectrum_thread();
+
         {
             let mut s = self.core.state.lock().unwrap();
 
@@ -790,8 +831,8 @@ impl Backend for HciQcomBackend {
         {
             let mut s = self.core.state.lock().unwrap();
 
-            if !s.enabled {
-                log_msg!(self.core.log, "error", "FM receiver is not enabled");
+            if !s.enabled || s.spectrum_active {
+                log_msg!(self.core.log, "error", "FM receiver is not enabled or busy");
                 return Err("FM receiver is not enabled");
             }
 
@@ -825,8 +866,8 @@ impl Backend for HciQcomBackend {
         let target = {
             let s = self.core.state.lock().unwrap();
 
-            if !s.enabled {
-                log_msg!(self.core.log, "error", "FM receiver is not enabled");
+            if !s.enabled || s.spectrum_active {
+                log_msg!(self.core.log, "error", "FM receiver is not enabled or busy");
                 return Err("FM receiver is not enabled");
             }
 
@@ -855,8 +896,8 @@ impl Backend for HciQcomBackend {
         {
             let mut s = self.core.state.lock().unwrap();
 
-            if !s.enabled {
-                log_msg!(self.core.log, "error", "FM receiver is not enabled");
+            if !s.enabled || s.spectrum_active {
+                log_msg!(self.core.log, "error", "FM receiver is not enabled or busy");
                 return Err("FM receiver is not enabled");
             }
 
@@ -897,8 +938,8 @@ impl Backend for HciQcomBackend {
         let start_freq = {
             let mut s = self.core.state.lock().unwrap();
 
-            if !s.enabled {
-                log_msg!(self.core.log, "error", "FM receiver is not enabled");
+            if !s.enabled || s.spectrum_active {
+                log_msg!(self.core.log, "error", "FM receiver is not enabled or busy");
                 return Err("FM receiver is not enabled");
             }
 
@@ -1013,6 +1054,68 @@ impl Backend for HciQcomBackend {
         );
         self.core.set_scan_mute(false);
         result
+    }
+
+    fn start_spectrum(&self) -> BackendResult {
+        let (saved_freq_khz, saved_spacing_khz, lower_khz, upper_khz) = {
+            let mut s = self.core.state.lock().unwrap();
+
+            if !s.enabled || s.scan_active || s.seek_active || s.spectrum_active {
+                log_msg!(
+                    self.core.log,
+                    "spectrum",
+                    "rejected: enabled={} scan={} seek={} spectrum={}",
+                    i32::from(s.enabled),
+                    i32::from(s.scan_active),
+                    i32::from(s.seek_active),
+                    i32::from(s.spectrum_active)
+                );
+                return Err("FM receiver busy or not enabled");
+            }
+
+            s.spectrum_active = true;
+            s.spectrum_cancel = false;
+            s.spectrum_tune_target_khz = None;
+            s.spectrum_tune_failed = false;
+            s.metric_pending = false;
+            s.metric_started_at = None;
+            (
+                s.confirmed_frequency_khz,
+                s.spacing_khz,
+                s.lower_band_khz as u32,
+                s.upper_band_khz as u32,
+            )
+        };
+
+        if let Some(prev) = self.core.spectrum_thread.lock().unwrap().take() {
+            let _ = prev.join();
+        }
+
+        let core = Arc::clone(&self.core);
+        let spawned = thread::Builder::new()
+            .name("fm-hci-spec".into())
+            .spawn(move || {
+                core.spectrum_worker(saved_freq_khz, saved_spacing_khz, lower_khz, upper_khz)
+            });
+
+        match spawned {
+            Ok(handle) => {
+                *self.core.spectrum_thread.lock().unwrap() = Some(handle);
+                Ok(())
+            }
+            Err(err) => {
+                log_msg!(self.core.log, "spectrum", "thread spawn failed: {err}");
+                let mut s = self.core.state.lock().unwrap();
+                s.spectrum_active = false;
+                s.spectrum_cancel = false;
+                Err("failed to spawn spectrum thread")
+            }
+        }
+    }
+
+    fn cancel_spectrum(&self) -> BackendResult {
+        self.core.stop_spectrum_thread();
+        Ok(())
     }
 
     fn set_power_mode(&self, low_power: bool) -> BackendResult {
@@ -1242,8 +1345,12 @@ impl Backend for HciQcomBackend {
                 );
             }
 
-            let busy =
-                !s.enabled || s.disable_pending || s.tune_pending || s.seek_active || s.scan_active;
+            let busy = !s.enabled
+                || s.disable_pending
+                || s.tune_pending
+                || s.seek_active
+                || s.scan_active
+                || s.spectrum_active;
 
             if busy {
                 return false;

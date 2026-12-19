@@ -224,6 +224,13 @@ pub trait EventSink: Send + Sync {
     fn send_native_event(&self, event_type: &str) -> bool;
     fn send_search_progress(&self, count: usize) -> bool;
     fn send_search_done(&self, frequencies_khz: &[i32]) -> bool;
+    fn send_spectrum_point(
+        &self,
+        frequency_khz: i32,
+        rmssi: Option<i32>,
+        sinr: Option<i32>,
+    ) -> bool;
+    fn send_spectrum_done(&self, cancelled: bool) -> bool;
 }
 
 #[cfg(test)]
@@ -281,6 +288,23 @@ impl EventSink for RecordingEventSink {
 
     fn send_search_done(&self, frequencies_khz: &[i32]) -> bool {
         let json = crate::protocol::json::build_search_done_json(frequencies_khz);
+        self.lines.lock().unwrap().push(json);
+        true
+    }
+
+    fn send_spectrum_point(
+        &self,
+        frequency_khz: i32,
+        rmssi: Option<i32>,
+        sinr: Option<i32>,
+    ) -> bool {
+        let json = crate::protocol::json::build_spectrum_point_json(frequency_khz, rmssi, sinr);
+        self.lines.lock().unwrap().push(json);
+        true
+    }
+
+    fn send_spectrum_done(&self, cancelled: bool) -> bool {
+        let json = crate::protocol::json::build_spectrum_done_json(cancelled);
         self.lines.lock().unwrap().push(json);
         true
     }

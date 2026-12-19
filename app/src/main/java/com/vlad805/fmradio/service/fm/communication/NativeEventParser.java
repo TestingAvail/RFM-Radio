@@ -97,6 +97,41 @@ public final class NativeEventParser {
                 break;
             }
 
+            case "spectrum_point": {
+                final int frequency = json.optInt("frequency", -1);
+
+                if (frequency > 0) {
+                    int rmssi = RadioState.RMSSI_UNKNOWN;
+
+                    if (json.has("rmssi") && !json.isNull("rmssi")) {
+                        final int parsed = json.optInt("rmssi", Integer.MIN_VALUE);
+
+                        if (parsed >= -128 && parsed <= 127) {
+                            rmssi = parsed;
+                        }
+                    }
+
+                    int sinr = RadioState.SINR_UNKNOWN;
+
+                    if (json.has("sinr") && !json.isNull("sinr")) {
+                        final int parsed = json.optInt("sinr", Integer.MIN_VALUE);
+
+                        if (parsed >= -128 && parsed <= 127) {
+                            sinr = parsed;
+                        }
+                    }
+
+                    callback.onSpectrumPoint(frequency, rmssi, sinr);
+                }
+
+                break;
+            }
+
+            case "spectrum_done": {
+                callback.onSpectrumDone(json.optBoolean("cancelled", false));
+                break;
+            }
+
             default: {
                 Log.w(TAG, "Unknown native message type: " + type);
                 break;

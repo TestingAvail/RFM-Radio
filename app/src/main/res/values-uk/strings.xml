@@ -386,4 +386,16 @@
 	<string name="signal_inspector_waiting">Збір даних сигналу…</string>
 	<string name="signal_inspector_time_sec_unit">с</string>
 	<string name="signal_inspector_time_min_unit">хв</string>
+	<string name="signal_inspector_tab_signal">Сигнал</string>
+	<string name="signal_inspector_tab_spectrum">Спектр</string>
+	<string name="signal_inspector_spectrum_scan">Сканувати</string>
+	<string name="signal_inspector_spectrum_rescan">Оновити</string>
+	<string name="signal_inspector_spectrum_stop">Стоп</string>
+	<string name="signal_inspector_spectrum_empty">Натисніть «Сканувати», щоб зняти спектр</string>
+	<string name="signal_inspector_spectrum_step_label">Крок 50 кГц</string>
+	<string name="signal_inspector_spectrum_scanning">%1$s МГц · %2$d%%</string>
+	<string name="signal_inspector_spectrum_hint_tune">Щипок — масштаб · Торкання — налаштування · Утримання — вимір</string>
+	<string name="signal_inspector_spectrum_hint_muted">Звук вимкнено під час сканування</string>
+	<string name="signal_inspector_spectrum_hint_recording">Недоступно під час запису</string>
+	<string name="service_record_blocked_spectrum">Зупиніть сканування спектра перед записом</string>
 </resources>

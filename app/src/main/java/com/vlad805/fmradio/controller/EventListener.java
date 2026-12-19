@@ -15,6 +15,10 @@ public interface EventListener {
 
     default void onSearchFailed() {}
 
+    default void onSpectrumPoint(int frequencyKhz, int rmssi, int sinr) {}
+
+    default void onSpectrumDone(boolean cancelled) {}
+
     default void onInvalidAntennaError() {}
 
     default void onRecordingFinished(@NonNull RecordingResult result) {}

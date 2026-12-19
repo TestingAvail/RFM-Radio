@@ -139,6 +139,12 @@ impl Backend for StubBackend {
     fn cancel_search(&self) -> BackendResult {
         Ok(())
     }
+    fn start_spectrum(&self) -> BackendResult {
+        Ok(())
+    }
+    fn cancel_spectrum(&self) -> BackendResult {
+        Ok(())
+    }
     fn set_auto_af(&self, _: bool) -> BackendResult {
         Ok(())
     }
@@ -241,6 +247,18 @@ fn command_router_validates_and_dispatches() {
     let res = route_command("set_volume 8", &host);
     assert!(!res.ok);
     assert_eq!(res.data, "ERR_VOLUME");
+
+    let res = route_command("spectrum", &host);
+    assert!(res.ok);
+    assert_eq!(res.data, "ok");
+
+    let res = route_command("spectrum_cancel", &host);
+    assert!(res.ok);
+    assert_eq!(res.data, "ok");
+
+    let res = route_command("spectrum extra", &host);
+    assert!(!res.ok);
+    assert_eq!(res.data, "ERR_IVD_CFG");
 
     for (cmd, expected) in [
         ("set_signal_threshold very_weak", SignalThreshold::VeryWeak),

@@ -402,4 +402,16 @@
     <string name="signal_inspector_waiting">Collecting signal data…</string>
     <string name="signal_inspector_time_sec_unit">s</string>
     <string name="signal_inspector_time_min_unit">m</string>
+    <string name="signal_inspector_tab_signal">Signal</string>
+    <string name="signal_inspector_tab_spectrum">Spectrum</string>
+    <string name="signal_inspector_spectrum_scan">Scan</string>
+    <string name="signal_inspector_spectrum_rescan">Rescan</string>
+    <string name="signal_inspector_spectrum_stop">Stop</string>
+    <string name="signal_inspector_spectrum_empty">Tap Scan to sweep the FM band</string>
+    <string name="signal_inspector_spectrum_step_label">50 kHz step</string>
+    <string name="signal_inspector_spectrum_scanning">%1$s MHz · %2$d%%</string>
+    <string name="signal_inspector_spectrum_hint_tune">Pinch to zoom · Tap to tune · Hold to measure</string>
+    <string name="signal_inspector_spectrum_hint_muted">Audio is muted while scanning</string>
+    <string name="signal_inspector_spectrum_hint_recording">Unavailable while recording</string>
+    <string name="service_record_blocked_spectrum">Stop spectrum scan before recording</string>
 </resources>

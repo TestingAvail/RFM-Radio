@@ -20,6 +20,10 @@ public interface FMEventCallback {
 
     void onSearchFailed();
 
+    void onSpectrumPoint(int frequencyKhz, int rmssi, int sinr);
+
+    void onSpectrumDone(boolean cancelled);
+
     void onInvalidAntennaError();
 
     void onError(@NonNull String message);

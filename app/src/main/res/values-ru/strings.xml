@@ -389,4 +389,16 @@
     <string name="signal_inspector_waiting">Сбор данных сигнала…</string>
     <string name="signal_inspector_time_sec_unit">с</string>
     <string name="signal_inspector_time_min_unit">м</string>
+    <string name="signal_inspector_tab_signal">Сигнал</string>
+    <string name="signal_inspector_tab_spectrum">Спектр</string>
+    <string name="signal_inspector_spectrum_scan">Сканировать</string>
+    <string name="signal_inspector_spectrum_rescan">Обновить</string>
+    <string name="signal_inspector_spectrum_stop">Стоп</string>
+    <string name="signal_inspector_spectrum_empty">Нажмите «Сканировать», чтобы снять спектр</string>
+    <string name="signal_inspector_spectrum_step_label">Шаг 50 кГц</string>
+    <string name="signal_inspector_spectrum_scanning">%1$s МГц · %2$d%%</string>
+    <string name="signal_inspector_spectrum_hint_tune">Щипок — зум · Тап — настройка · Удержание — замер</string>
+    <string name="signal_inspector_spectrum_hint_muted">Звук отключён на время сканирования</string>
+    <string name="signal_inspector_spectrum_hint_recording">Недоступно во время записи</string>
+    <string name="service_record_blocked_spectrum">Остановите сканирование спектра перед записью</string>
 </resources>

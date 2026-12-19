@@ -1,12 +1,13 @@
 pub mod events;
 pub mod scan_state;
+mod spectrum;
 pub mod types;
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::deadline::monotonic_ms;
 use crate::radio::region::{clamp_frequency_to_region, get_region_profile};
 use crate::radio::rmssi::decode_rmssi;
+use crate::radio::spectrum::{SPECTRUM_SAMPLE_GAP_MS, SPECTRUM_SETTLE_MS};
 use crate::rds::rt_plus::RtPlusContext;
 use crate::sys::android;
 use crate::sys::signal::{self, ThreadHandle};
@@ -137,6 +139,10 @@ pub(crate) struct QcomCore {
     pub(crate) sinr_supported: AtomicBool,
     pub(crate) extended_signal_info: AtomicBool,
     pub(crate) scan_muted: AtomicBool,
+    pub(crate) spectrum_active: AtomicBool,
+    pub(crate) spectrum_cancel: AtomicBool,
+    pub(crate) spectrum_settle_ms: AtomicU64,
+    pub(crate) spectrum_sample_gap_ms: AtomicU64,
     pub(crate) firmware_bootstrap_failed: AtomicBool,
     pub(crate) direct_v4l2_transport: AtomicBool,
 
@@ -151,6 +157,9 @@ pub(crate) struct QcomCore {
     pub(crate) rt_plus: Mutex<RtPlusContext>,
     pub(crate) event_thread_id: Mutex<Option<ThreadHandle>>,
     pub(crate) event_thread: Mutex<Option<JoinHandle<()>>>,
+    pub(crate) spectrum_tune_seq: Mutex<u64>,
+    pub(crate) spectrum_tune_cond: Condvar,
+    pub(crate) spectrum_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl QcomCore {
@@ -179,6 +188,10 @@ impl QcomCore {
             sinr_supported: AtomicBool::new(true),
             extended_signal_info: AtomicBool::new(false),
             scan_muted: AtomicBool::new(false),
+            spectrum_active: AtomicBool::new(false),
+            spectrum_cancel: AtomicBool::new(false),
+            spectrum_settle_ms: AtomicU64::new(SPECTRUM_SETTLE_MS),
+            spectrum_sample_gap_ms: AtomicU64::new(SPECTRUM_SAMPLE_GAP_MS),
             firmware_bootstrap_failed: AtomicBool::new(false),
             direct_v4l2_transport: AtomicBool::new(false),
             rtc6226_reported_stereo: AtomicI32::new(-1),
@@ -190,6 +203,9 @@ impl QcomCore {
             rt_plus: Mutex::new(RtPlusContext::new(log)),
             event_thread_id: Mutex::new(None),
             event_thread: Mutex::new(None),
+            spectrum_tune_seq: Mutex::new(0),
+            spectrum_tune_cond: Condvar::new(),
+            spectrum_thread: Mutex::new(None),
         })
     }
 
@@ -431,7 +447,7 @@ impl QcomCore {
         }
     }
 
-    fn receiver_get_rmssi(&self) -> Option<i32> {
+    fn receiver_read_rmssi_raw(&self) -> Option<(i32, u32)> {
         let fd = self.v4l2.fd()?;
         let mut tuner = v4l2::V4l2Tuner {
             index: 0,
@@ -449,10 +465,14 @@ impl QcomCore {
             return None;
         }
 
-        let rmssi = decode_rmssi(tuner.signal);
+        Some((decode_rmssi(tuner.signal), tuner.rxsubchans))
+    }
+
+    fn receiver_get_rmssi(&self) -> Option<i32> {
+        let (rmssi, rxsubchans) = self.receiver_read_rmssi_raw()?;
 
         if self.variant == QcomVariant::Rtc6226 {
-            let stereo_available = (tuner.rxsubchans & v4l2::V4L2_TUNER_SUB_STEREO) != 0;
+            let stereo_available = (rxsubchans & v4l2::V4L2_TUNER_SUB_STEREO) != 0;
             let stereo_value = i32::from(stereo_available);
             let prev = self
                 .rtc6226_reported_stereo
@@ -466,7 +486,7 @@ impl QcomCore {
                     self.log,
                     "audio",
                     "RTC6226 receive stereo={stereo_value} rxsubchans=0x{:x}",
-                    tuner.rxsubchans
+                    rxsubchans
                 );
             }
         }
@@ -1137,7 +1157,7 @@ impl QcomCore {
     }
 
     pub(crate) fn command_search_busy(&self) -> bool {
-        self.scan_state.lock().unwrap().busy()
+        self.spectrum_active.load(Ordering::Acquire) || self.scan_state.lock().unwrap().busy()
     }
 
     fn can_request_signal_metric(&self) -> bool {
@@ -1190,6 +1210,16 @@ impl V4l2QcomBackend {
     #[cfg(test)]
     pub(crate) fn is_event_thread_started(&self) -> bool {
         self.core.event_thread.lock().unwrap().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_spectrum_timing_for_test(&self, settle_ms: u64, sample_gap_ms: u64) {
+        self.core
+            .spectrum_settle_ms
+            .store(settle_ms, Ordering::Release);
+        self.core
+            .spectrum_sample_gap_ms
+            .store(sample_gap_ms, Ordering::Release);
     }
 }
 
@@ -1312,6 +1342,8 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn disable(&self) -> BackendResult {
+        self.core.stop_spectrum_thread();
+
         if self.core.command_disable() {
             self.core.enabled.store(false, Ordering::Release);
             self.core.scan_state.lock().unwrap().reset();
@@ -1368,6 +1400,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn seek(&self, direction: i32) -> BackendResult {
+        if self.core.spectrum_active.load(Ordering::Acquire) {
+            return Err(ERR_FAILED);
+        }
+
         if !self.core.scan_state.lock().unwrap().begin_seek() {
             log_msg!(
                 self.core.log,
@@ -1515,6 +1551,10 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn search(&self) -> BackendResult {
+        if self.core.spectrum_active.load(Ordering::Acquire) {
+            return Err(ERR_FAILED);
+        }
+
         if !self.core.scan_state.lock().unwrap().start() {
             log_msg!(
                 self.core.log,
@@ -1584,6 +1624,52 @@ impl Backend for V4l2QcomBackend {
         }
 
         Err(ERR_FAILED)
+    }
+
+    fn start_spectrum(&self) -> BackendResult {
+        if !self.core.enabled.load(Ordering::Acquire) || self.core.command_search_busy() {
+            return Err(ERR_FAILED);
+        }
+
+        if self
+            .core
+            .spectrum_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(ERR_FAILED);
+        }
+
+        if let Some(prev) = self.core.spectrum_thread.lock().unwrap().take() {
+            let _ = prev.join();
+        }
+
+        self.core.spectrum_cancel.store(false, Ordering::Release);
+        let saved_freq = self.core.receiver_get_tuned_frequency();
+        let saved_spacing = self.core.storage.lock().unwrap().space_type;
+        let region = *self.core.current_region.lock().unwrap();
+
+        let core = Arc::clone(&self.core);
+        let spawned = thread::Builder::new()
+            .name("fm-qcom-spec".into())
+            .spawn(move || core.spectrum_worker(saved_freq, saved_spacing, region));
+
+        match spawned {
+            Ok(handle) => {
+                *self.core.spectrum_thread.lock().unwrap() = Some(handle);
+                Ok(())
+            }
+            Err(err) => {
+                log_msg!(self.core.log, "spectrum", "thread spawn failed: {err}");
+                self.core.spectrum_active.store(false, Ordering::Release);
+                Err(ERR_FAILED)
+            }
+        }
+    }
+
+    fn cancel_spectrum(&self) -> BackendResult {
+        self.core.stop_spectrum_thread();
+        Ok(())
     }
 
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
@@ -1696,6 +1782,7 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn shutdown(&self) {
+        self.core.stop_spectrum_thread();
         let disable_receiver = self.core.enabled.swap(false, Ordering::AcqRel);
         log_msg!(
             self.core.log,

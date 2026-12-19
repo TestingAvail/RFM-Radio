@@ -3,3 +3,4 @@ pub mod deadline;
 pub mod region;
 pub mod rmssi;
 pub mod scan;
+pub mod spectrum;

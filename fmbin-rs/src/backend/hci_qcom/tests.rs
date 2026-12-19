@@ -16,6 +16,7 @@ struct FakeHciTransport {
     reject_disable_tx: AtomicBool,
     drop_disable_complete: AtomicBool,
     antenna_status_error: AtomicBool,
+    auto_station_param: AtomicBool,
     close_calls: AtomicUsize,
 }
 
@@ -28,6 +29,7 @@ impl FakeHciTransport {
             reject_disable_tx: AtomicBool::new(false),
             drop_disable_complete: AtomicBool::new(false),
             antenna_status_error: AtomicBool::new(false),
+            auto_station_param: AtomicBool::new(false),
             close_calls: AtomicUsize::new(0),
         })
     }
@@ -186,9 +188,19 @@ impl FmHciTransport for FakeHciTransport {
             return Ok(());
         }
 
-        if opcode == protocol::HCI_OP_GET_STATION_PARAM
-            || opcode == protocol::HCI_OP_SEARCH_STATIONS
-        {
+        if opcode == protocol::HCI_OP_GET_STATION_PARAM {
+            if self.auto_station_param.load(Ordering::SeqCst) {
+                // Layout after status: [0..4]=freq, [4]=serv_avble, [5]=rssi(-64),
+                // [6]=stereo, [7]=rds_sync, [8]=mute, [9]=sinr(20), [10]=intf
+                let mut payload = [0u8; 11];
+                payload[5] = (-64i8) as u8;
+                payload[9] = 20u8;
+                self.emit_cmd_complete(opcode, protocol::FM_HC_STATUS_SUCCESS, &payload);
+            }
+            return Ok(());
+        }
+
+        if opcode == protocol::HCI_OP_SEARCH_STATIONS {
             return Ok(());
         }
 
@@ -738,4 +750,76 @@ fn late_confirmation_preserves_latest_jump_target() {
     // Spontaneous AF jump (tune_pending == false) updates frequency immediately.
     transport.emit_tune_status(104_000, -70, 1, 15);
     assert_eq!(backend.jump(1).unwrap(), 104_100);
+}
+
+#[test]
+fn spectrum_sweeps_50khz_and_restores_spacing_and_frequency() {
+    let (backend, transport, sink) = make_enabled_hci();
+    backend.set_spectrum_timing_for_test(0, 0);
+    backend.set_region(StartupRegion::Japan).unwrap(); // 76000..95000 kHz -> 381 points
+    backend.set_frequency(82_500).unwrap();
+    transport.auto_station_param.store(true, Ordering::SeqCst);
+    transport.cmds.lock().unwrap().clear();
+    sink.take_lines();
+
+    backend.start_spectrum().unwrap();
+    for _ in 0..400 {
+        if !backend.core.state.lock().unwrap().spectrum_active {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!backend.core.state.lock().unwrap().spectrum_active);
+
+    let lines = sink.take_lines();
+    let points: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.contains(r#""type":"spectrum_point""#))
+        .collect();
+    assert_eq!(points.len(), 381);
+    assert!(
+        points[0].contains(r#""frequency":76000,"rmssi":-64,"sinr":20"#),
+        "first point={}",
+        points[0]
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(r#"{"type":"spectrum_done","cancelled":false}"#))
+    );
+
+    // Spacing switched to 50 kHz and restored back to 100 kHz.
+    let recv_confs: Vec<u8> = transport
+        .cmds
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.opcode == protocol::HCI_OP_SET_RECV_CONF)
+        .map(|c| c.params[1])
+        .collect();
+    assert_eq!(
+        recv_confs,
+        vec![protocol::HCI_SPACING_50_KHZ, protocol::HCI_SPACING_100_KHZ]
+    );
+
+    // Final tune restores saved frequency 82500 kHz and unmutes audio.
+    let last_tune = transport
+        .cmds
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|c| c.opcode == protocol::HCI_OP_TUNE_STATION)
+        .map(|c| i32::from_le_bytes(c.params[..4].try_into().unwrap()));
+    assert_eq!(last_tune, Some(82_500));
+
+    let last_mute = transport
+        .cmds
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|c| c.opcode == protocol::HCI_OP_SET_MUTE_MODE)
+        .map(|c| c.params[0]);
+    assert_eq!(last_mute, Some(0));
 }

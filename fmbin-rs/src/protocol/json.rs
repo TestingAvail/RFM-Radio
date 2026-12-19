@@ -44,6 +44,24 @@ struct SearchDoneMsg<'a> {
     stations: &'a [i32],
 }
 
+#[derive(Serialize)]
+struct SpectrumPointMsg {
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    frequency: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rmssi: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sinr: Option<i32>,
+}
+
+#[derive(Serialize)]
+struct SpectrumDoneMsg {
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    cancelled: bool,
+}
+
 pub fn build_native_event_json(event_type: &str) -> Option<String> {
     if event_type.is_empty() {
         return None;
@@ -86,6 +104,28 @@ pub fn build_search_done_json(frequencies_khz: &[i32]) -> String {
         stations: frequencies_khz,
     })
     .expect("SearchDoneMsg serialization cannot fail")
+}
+
+pub fn build_spectrum_point_json(
+    frequency_khz: i32,
+    rmssi: Option<i32>,
+    sinr: Option<i32>,
+) -> String {
+    serde_json::to_string(&SpectrumPointMsg {
+        event_type: "spectrum_point",
+        frequency: frequency_khz,
+        rmssi,
+        sinr,
+    })
+    .expect("SpectrumPointMsg serialization cannot fail")
+}
+
+pub fn build_spectrum_done_json(cancelled: bool) -> String {
+    serde_json::to_string(&SpectrumDoneMsg {
+        event_type: "spectrum_done",
+        cancelled,
+    })
+    .expect("SpectrumDoneMsg serialization cannot fail")
 }
 
 #[derive(Serialize)]

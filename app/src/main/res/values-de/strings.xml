@@ -384,4 +384,16 @@
 	<string name="signal_inspector_waiting">Erfasse Signaldaten…</string>
 	<string name="signal_inspector_time_sec_unit">s</string>
 	<string name="signal_inspector_time_min_unit">min</string>
+	<string name="signal_inspector_tab_signal">Signal</string>
+	<string name="signal_inspector_tab_spectrum">Spektrum</string>
+	<string name="signal_inspector_spectrum_scan">Scannen</string>
+	<string name="signal_inspector_spectrum_rescan">Neu scannen</string>
+	<string name="signal_inspector_spectrum_stop">Stopp</string>
+	<string name="signal_inspector_spectrum_empty">Tippe auf Scannen, um das UKW-Band zu erfassen</string>
+	<string name="signal_inspector_spectrum_step_label">50-kHz-Schritt</string>
+	<string name="signal_inspector_spectrum_scanning">%1$s MHz · %2$d%%</string>
+	<string name="signal_inspector_spectrum_hint_tune">Aufziehen: Zoom · Tippen: Abstimmen · Halten: Messen</string>
+	<string name="signal_inspector_spectrum_hint_muted">Ton ist während des Scans stummgeschaltet</string>
+	<string name="signal_inspector_spectrum_hint_recording">Während der Aufnahme nicht verfügbar</string>
+	<string name="service_record_blocked_spectrum">Spektrum-Scan vor der Aufnahme stoppen</string>
 </resources>

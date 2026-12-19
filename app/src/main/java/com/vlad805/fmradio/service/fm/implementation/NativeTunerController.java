@@ -338,6 +338,20 @@ public final class NativeTunerController {
         sendCommand(new Request("search_cancel", 3000));
     }
 
+    public void startSpectrum() {
+        sendCommand(new Request("spectrum", 4000)
+                .onResponse(data -> {
+                    if (!isOkResponse(data)) {
+                        notifySpectrumDone(true);
+                    }
+                })
+                .onError(error -> notifySpectrumDone(true)));
+    }
+
+    public void cancelSpectrum() {
+        sendCommand(new Request("spectrum_cancel", 5000));
+    }
+
     public void setPowerMode(final String mode) {
         sendCommand(new Request("power_mode " + mode));
     }
@@ -671,6 +685,24 @@ public final class NativeTunerController {
                     }
 
                     @Override
+                    public void onSpectrumPoint(final int frequencyKhz, final int rmssi, final int sinr) {
+                        final FMEventCallback callback = mEventCallback;
+
+                        if (callback != null) {
+                            callback.onSpectrumPoint(frequencyKhz, rmssi, sinr);
+                        }
+                    }
+
+                    @Override
+                    public void onSpectrumDone(final boolean cancelled) {
+                        final FMEventCallback callback = mEventCallback;
+
+                        if (callback != null) {
+                            callback.onSpectrumDone(cancelled);
+                        }
+                    }
+
+                    @Override
                     public void onInvalidAntennaError() {
                         notifyInvalidAntennaError();
                     }
@@ -744,6 +776,14 @@ public final class NativeTunerController {
         final FMEventCallback callback = mEventCallback;
         if (callback != null) {
             callback.onSearchFailed();
+        }
+    }
+
+    private void notifySpectrumDone(final boolean cancelled) {
+        final FMEventCallback callback = mEventCallback;
+
+        if (callback != null) {
+            callback.onSpectrumDone(cancelled);
         }
     }
 

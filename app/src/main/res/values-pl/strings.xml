@@ -389,4 +389,16 @@
     <string name="signal_inspector_waiting">Zbieranie danych sygnału…</string>
     <string name="signal_inspector_time_sec_unit">s</string>
     <string name="signal_inspector_time_min_unit">m</string>
+    <string name="signal_inspector_tab_signal">Sygnał</string>
+    <string name="signal_inspector_tab_spectrum">Widmo</string>
+    <string name="signal_inspector_spectrum_scan">Skanuj</string>
+    <string name="signal_inspector_spectrum_rescan">Odśwież</string>
+    <string name="signal_inspector_spectrum_stop">Stop</string>
+    <string name="signal_inspector_spectrum_empty">Naciśnij Skanuj, aby zbadać pasmo FM</string>
+    <string name="signal_inspector_spectrum_step_label">Krok 50 kHz</string>
+    <string name="signal_inspector_spectrum_scanning">%1$s MHz · %2$d%%</string>
+    <string name="signal_inspector_spectrum_hint_tune">Uszczypnij: zoom · Dotknij: dostrój · Przytrzymaj: pomiar</string>
+    <string name="signal_inspector_spectrum_hint_muted">Dźwięk jest wyciszony podczas skanowania</string>
+    <string name="signal_inspector_spectrum_hint_recording">Niedostępne podczas nagrywania</string>
+    <string name="service_record_blocked_spectrum">Zatrzymaj skanowanie widma przed nagrywaniem</string>
 </resources>

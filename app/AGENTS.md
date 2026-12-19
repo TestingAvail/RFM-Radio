@@ -21,7 +21,7 @@ Debug application id: `com.vlad805.fmradio.dev`.
 | `service/fm/implementation/` | `NativeTunerController`, `TunerCommandFormat` |
 | `service/recording/` | `PcmFormat`, `RecordingListener`, `RecordingResult`, WAV/MP3/Opus recording, RDS snapshots, storage |
 | `fragments/` | `PreferencesFragment` — declarative `res/xml/preferences.xml` + backend capability gating |
-| `view/` | `RadioUIView`, `MainControlsView`, `RollingFrequencyView`, `FrequencyDialView`, `SignalInspectorController`, `SignalGraphView`, `SignalHistoryBuffer`, `AudioOutputBottomSheet`, `BottomSheetUtils`, `WaveformView`, `FavoritesView`, `SignalStrength`, adapters |
+| `view/` | `RadioUIView`, `MainControlsView`, `RollingFrequencyView`, `FrequencyDialView`, `SignalInspectorController`, `SignalGraphView`, `SpectrumGraphView`, `SignalHistoryBuffer`, `AudioOutputBottomSheet`, `BottomSheetUtils`, `WaveformView`, `FavoritesView`, `SignalStrength`, adapters |
 | `models/`, `helper/`, `enums/`, `preferences/` | JSON models, `RadioPermissionHelper`, `TunerDriverDetector`, utilities, `TunerDriver` enum (with backend capability flags), `BandUtils` |
 
 `service/streaming/` is an empty leftover. `app/src/main/cpp/` builds the JNI recording encoders `libmp3encoder.so` (LAME) and `libopusencoder.so` (libopus and libopusenc).
@@ -154,7 +154,8 @@ TERM → KILL by handshake PID). Native stderr is drained to logcat tag `fmbin`
 stdout is protocol JSON only. `NativeEventParser` validates `state` patches
 (frequency > 0, rmssi in [-128, 127], country `[A-Z]{2}`, pty ≥ 0, AF ≥ 0,
 PS/RT trimmed, newlines → spaces) and dispatches `onStatePatch`,
-`onSearchProgress`, `onSearchDone`, and `onSearchFailed`; `enabled`, `disabled`,
+`onSearchProgress`, `onSearchDone`, `onSearchFailed`, `onSpectrumPoint`, and
+`onSpectrumDone`; `enabled`, `disabled`,
 and `seek_done` are ignored (Java command completion is authoritative for
 enable/disable and seek frequencies arrive via `state` patches).
 `RtPlusInfo` stores a `Map<String, String>` keyed by RT+ content type names.

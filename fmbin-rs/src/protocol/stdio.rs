@@ -79,6 +79,21 @@ impl EventSink for StdioEventSink {
         let json = json::build_search_done_json(frequencies_khz);
         self.send_json_message(&json)
     }
+
+    fn send_spectrum_point(
+        &self,
+        frequency_khz: i32,
+        rmssi: Option<i32>,
+        sinr: Option<i32>,
+    ) -> bool {
+        let json = json::build_spectrum_point_json(frequency_khz, rmssi, sinr);
+        self.write_protocol_message(&json)
+    }
+
+    fn send_spectrum_done(&self, cancelled: bool) -> bool {
+        let json = json::build_spectrum_done_json(cancelled);
+        self.send_json_message(&json)
+    }
 }
 
 pub fn run_stdio_loop<FReq, FPoll, FInterval>(

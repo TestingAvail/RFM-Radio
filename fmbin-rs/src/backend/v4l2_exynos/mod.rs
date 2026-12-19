@@ -1,5 +1,6 @@
 pub mod controls;
 pub mod rds_decoder;
+mod spectrum;
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ use crate::protocol::state::{EventSink, MetricPatch, RadioStatePatch};
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
 use crate::radio::region::{FM_EMPHASIS_75_US, get_region_profile};
 use crate::radio::scan::{ScanAddResult, ScanResultCollector};
+use crate::radio::spectrum as radio_spectrum;
 use crate::sys::signal::{self, ThreadHandle};
 use crate::sys::v4l2::{self, RealV4l2Device, V4l2Device};
 
@@ -96,6 +98,9 @@ struct ExynosCore {
     search_active: AtomicBool,
     search_cancel: AtomicBool,
     seek_active: AtomicBool,
+    spectrum_active: AtomicBool,
+    spectrum_settle_ms: u64,
+    spectrum_sample_gap_ms: u64,
 
     enabled: AtomicBool,
     rds_enabled: AtomicBool,
@@ -136,6 +141,17 @@ impl ExynosCore {
             search_active: AtomicBool::new(false),
             search_cancel: AtomicBool::new(false),
             seek_active: AtomicBool::new(false),
+            spectrum_active: AtomicBool::new(false),
+            spectrum_settle_ms: if cfg!(test) {
+                0
+            } else {
+                radio_spectrum::SPECTRUM_SETTLE_MS
+            },
+            spectrum_sample_gap_ms: if cfg!(test) {
+                0
+            } else {
+                radio_spectrum::SPECTRUM_SAMPLE_GAP_MS
+            },
             enabled: AtomicBool::new(false),
             rds_enabled: AtomicBool::new(false),
             region: Mutex::new(StartupRegion::Europe),
@@ -145,7 +161,9 @@ impl ExynosCore {
     }
 
     fn is_scan_or_seek_active(&self) -> bool {
-        self.search_active.load(Ordering::Acquire) || self.seek_active.load(Ordering::Acquire)
+        self.search_active.load(Ordering::Acquire)
+            || self.seek_active.load(Ordering::Acquire)
+            || self.spectrum_active.load(Ordering::Acquire)
     }
 
     fn is_search_worker_running(&self) -> bool {
@@ -521,9 +539,10 @@ impl ExynosCore {
     fn stop_search_thread(&self) -> bool {
         self.search_cancel.store(true, Ordering::Release);
 
-        if (self.is_scan_or_seek_active() || self.is_search_worker_running())
-            && self.v4l2.fd().is_some()
-        {
+        let hw_seek_in_progress =
+            self.search_active.load(Ordering::Acquire) || self.seek_active.load(Ordering::Acquire);
+
+        if hw_seek_in_progress && self.v4l2.fd().is_some() {
             self.v4l2.set_ctrl(controls::S610_CID_SEEK_CANCEL, 1);
         }
 
@@ -1456,6 +1475,52 @@ impl Backend for V4l2ExynosBackend {
     }
 
     fn cancel_search(&self) -> BackendResult {
+        if self.core.stop_search_thread() {
+            Ok(())
+        } else {
+            Err(ERR_FAILED)
+        }
+    }
+
+    fn start_spectrum(&self) -> BackendResult {
+        if self.core.v4l2.fd().is_none()
+            || !self.core.enabled.load(Ordering::Acquire)
+            || self.core.is_scan_or_seek_active()
+            || self.core.is_search_worker_running()
+        {
+            return Err(ERR_FAILED);
+        }
+
+        if !self.core.stop_search_thread() {
+            return Err(ERR_FAILED);
+        }
+
+        self.core.search_cancel.store(false, Ordering::Release);
+        self.core.spectrum_active.store(true, Ordering::Release);
+        *self.core.search_thread_running.lock().unwrap() = true;
+        let core = Arc::clone(&self.core);
+        let spawned = thread::Builder::new()
+            .name("fm-s610-spectrum".into())
+            .spawn(move || core.spectrum_worker());
+
+        match spawned {
+            Ok(handle) => {
+                *self.core.search_thread.lock().unwrap() = Some(handle);
+                Ok(())
+            }
+            Err(_) => {
+                self.core.spectrum_active.store(false, Ordering::Release);
+                self.core.finish_search_worker();
+                Err(ERR_FAILED)
+            }
+        }
+    }
+
+    fn cancel_spectrum(&self) -> BackendResult {
+        if !self.core.spectrum_active.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
         if self.core.stop_search_thread() {
             Ok(())
         } else {

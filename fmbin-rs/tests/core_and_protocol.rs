@@ -4,7 +4,8 @@ use fmbin::backend::v4l2_base::{freq_to_khz, khz_to_freq};
 use fmbin::protocol::frame::parse_control_request_line;
 use fmbin::protocol::json::{
     build_native_event_json, build_radio_state_patch_json, build_ready_json, build_response_json,
-    build_search_done_json, build_search_progress_json,
+    build_search_done_json, build_search_progress_json, build_spectrum_done_json,
+    build_spectrum_point_json,
 };
 use fmbin::protocol::state::{MetricPatch, RadioStateCache, RadioStatePatch, Response};
 use fmbin::radio::config::{StartupConfig, StartupRegion, parse_startup_config};
@@ -12,6 +13,7 @@ use fmbin::radio::deadline::PeriodicDeadline;
 use fmbin::radio::region::{clamp_frequency_to_region, get_region_profile};
 use fmbin::radio::rmssi::{decode_rmssi, format_frequency_list_khz, format_hex_dump};
 use fmbin::radio::scan::{MAX_SCAN_STATIONS, ScanAddResult, ScanResultCollector};
+use fmbin::radio::spectrum::{SPECTRUM_STEP_KHZ, median_i32, spectrum_frequencies};
 use fmbin::rds::ebu_latin::convert_ebu_latin_to_utf8;
 use serde_json::Value;
 
@@ -126,6 +128,21 @@ fn rejects_invalid_startup_configs() {
         ]),
         Err("invalid antenna")
     );
+}
+
+#[test]
+fn spectrum_grid_and_median_helpers() {
+    let freqs = spectrum_frequencies(87_500, 108_000, SPECTRUM_STEP_KHZ);
+    assert_eq!(freqs.len(), 411);
+    assert_eq!(freqs.first().copied(), Some(87_500));
+    assert_eq!(freqs.last().copied(), Some(108_000));
+    assert!(spectrum_frequencies(108_000, 87_500, 50).is_empty());
+    assert!(spectrum_frequencies(87_500, 108_000, 0).is_empty());
+
+    assert_eq!(median_i32(&mut []), None);
+    assert_eq!(median_i32(&mut [-70]), Some(-70));
+    assert_eq!(median_i32(&mut [-50, -90, -70]), Some(-70));
+    assert_eq!(median_i32(&mut [-80, -60]), Some(-70));
 }
 
 #[test]
@@ -314,6 +331,22 @@ fn json_envelopes_state_dedup_and_rt_plus() {
     assert_eq!(
         build_search_done_json(&[88_500, 101_100]),
         r#"{"type":"search_done","stations":[88500,101100]}"#
+    );
+    assert_eq!(
+        build_spectrum_point_json(87_500, Some(-62), Some(21)),
+        r#"{"type":"spectrum_point","frequency":87500,"rmssi":-62,"sinr":21}"#
+    );
+    assert_eq!(
+        build_spectrum_point_json(87_550, Some(-95), None),
+        r#"{"type":"spectrum_point","frequency":87550,"rmssi":-95}"#
+    );
+    assert_eq!(
+        build_spectrum_done_json(false),
+        r#"{"type":"spectrum_done","cancelled":false}"#
+    );
+    assert_eq!(
+        build_spectrum_done_json(true),
+        r#"{"type":"spectrum_done","cancelled":true}"#
     );
 
     let mut cache = RadioStateCache::default();

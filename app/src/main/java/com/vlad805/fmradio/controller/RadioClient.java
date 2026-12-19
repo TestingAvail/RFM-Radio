@@ -168,6 +168,18 @@ public final class RadioClient {
         executeOrEnqueue(RadioServiceController::cancelHwSearch);
     }
 
+    public void startSpectrum() {
+        executeOrEnqueue(RadioServiceController::startSpectrum);
+    }
+
+    public void cancelSpectrum() {
+        executeOrEnqueue(RadioServiceController::cancelSpectrum);
+    }
+
+    public boolean isSpectrumActive() {
+        return mController != null && mController.isSpectrumActive();
+    }
+
     public void setPowerMode(@NonNull final PowerMode mode) {
         executeOrEnqueue(controller -> controller.setPowerMode(mode));
     }

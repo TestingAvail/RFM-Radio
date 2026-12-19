@@ -128,6 +128,34 @@ public class NativeEventParserTest {
     }
 
     @Test
+    public void dispatchesSpectrumPointAndDoneEvents() {
+        parser.handle(new MapJsonObject()
+                .put("type", "spectrum_point")
+                .put("frequency", 87500)
+                .put("rmssi", -62)
+                .put("sinr", 22));
+        parser.handle(new MapJsonObject()
+                .put("type", "spectrum_point")
+                .put("frequency", 87550)
+                .put("rmssi", -94));
+        parser.handle(new MapJsonObject()
+                .put("type", "spectrum_point")
+                .put("frequency", 0)
+                .put("rmssi", -70));
+        parser.handle(new MapJsonObject()
+                .put("type", "spectrum_done")
+                .put("cancelled", false));
+        parser.handle(new MapJsonObject()
+                .put("type", "spectrum_done")
+                .put("cancelled", true));
+
+        assertEquals(2, callback.spectrumPoints.size());
+        assertArrayEquals(new int[]{87500, -62, 22}, callback.spectrumPoints.get(0));
+        assertArrayEquals(new int[]{87550, -94, RadioState.SINR_UNKNOWN}, callback.spectrumPoints.get(1));
+        assertEquals(List.of(Boolean.FALSE, Boolean.TRUE), callback.spectrumDoneFlags);
+    }
+
+    @Test
     public void partialRtPlusObjectSetsOnlyPresentKeys() {
         final MapJsonObject message = new MapJsonObject()
                 .put("type", "state")
@@ -250,6 +278,8 @@ public class NativeEventParserTest {
         final List<RadioStatePatch> patches = new ArrayList<>();
         final List<Integer> searchProgressCounts = new ArrayList<>();
         final List<int[]> searchResults = new ArrayList<>();
+        final List<int[]> spectrumPoints = new ArrayList<>();
+        final List<Boolean> spectrumDoneFlags = new ArrayList<>();
         int searchFailedCount = 0;
 
         @Override
@@ -278,6 +308,16 @@ public class NativeEventParserTest {
         @Override
         public void onSearchFailed() {
             searchFailedCount++;
+        }
+
+        @Override
+        public void onSpectrumPoint(final int frequencyKhz, final int rmssi, final int sinr) {
+            spectrumPoints.add(new int[]{frequencyKhz, rmssi, sinr});
+        }
+
+        @Override
+        public void onSpectrumDone(final boolean cancelled) {
+            spectrumDoneFlags.add(cancelled);
         }
 
         @Override

@@ -47,7 +47,7 @@ fmbin-rs/
 ## Protocol Summary
 
 - **Input (`stdin`)**: `<request-id>\t<command>\n`
-- **Output (`stdout`)**: newline-delimited JSON (`ready`, `response`, `state`, `seek_done`, `search_progress`, `search_done`, `search_failed`, `disabled`)
+- **Output (`stdout`)**: newline-delimited JSON (`ready`, `response`, `state`, `seek_done`, `search_progress`, `search_done`, `search_failed`, `spectrum_point`, `spectrum_done`, `disabled`)
 - **Diagnostics (`stderr`)**: structured logs captured by Android under tag `fmbin`
 
 ### Supported Commands
@@ -72,6 +72,8 @@ fmbin-rs/
 - `set_spacing <50|100|200>`
 - `searchhw`
 - `search_cancel`
+- `spectrum`
+- `spectrum_cancel`
 - `auto_af <0|1>`
 - `slimbus <0|1>`
 

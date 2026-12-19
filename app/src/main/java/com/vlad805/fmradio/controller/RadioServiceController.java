@@ -26,6 +26,12 @@ public interface RadioServiceController {
 
     void cancelHwSearch();
 
+    void startSpectrum();
+
+    void cancelSpectrum();
+
+    boolean isSpectrumActive();
+
     void setPowerMode(@NonNull PowerMode mode);
 
     void setExtendedSignalInfo(boolean enabled);

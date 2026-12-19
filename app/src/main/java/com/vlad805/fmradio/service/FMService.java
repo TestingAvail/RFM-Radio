@@ -123,6 +123,7 @@ public class FMService extends Service implements RadioServiceController, FMEven
     private Storage mStorage;
     private RadioState mState;
     private boolean mSessionActive = false;
+    private boolean mSpectrumActive = false;
     private boolean mDestroyed = false;
     private boolean mLastNotifiedRecording = false;
     private Boolean mLastSessionPlaying;
@@ -415,6 +416,36 @@ public class FMService extends Service implements RadioServiceController, FMEven
     }
 
     @Override
+    public void startSpectrum() {
+        if (mTunerDriver == null || mState.getStatus() != TunerStatus.ENABLED) {
+            return;
+        }
+
+        if (mState.isRecording() || mSpectrumActive) {
+            for (final EventListener listener : mEventListeners) {
+                listener.onSpectrumDone(true);
+            }
+
+            return;
+        }
+
+        mSpectrumActive = true;
+        mTunerDriver.startSpectrum();
+    }
+
+    @Override
+    public void cancelSpectrum() {
+        if (mTunerDriver != null && mState.getStatus() == TunerStatus.ENABLED) {
+            mTunerDriver.cancelSpectrum();
+        }
+    }
+
+    @Override
+    public boolean isSpectrumActive() {
+        return mSpectrumActive;
+    }
+
+    @Override
     public void setPowerMode(@NonNull final PowerMode mode) {
         if (mTunerDriver != null && mState.getStatus() == TunerStatus.ENABLED) {
             mTunerDriver.setPowerMode(mode.getValue());
@@ -445,6 +476,11 @@ public class FMService extends Service implements RadioServiceController, FMEven
     @Override
     public void startRecord() {
         if (mState.getStatus() != TunerStatus.ENABLED) {
+            return;
+        }
+
+        if (mSpectrumActive) {
+            Toast.makeText(this, R.string.service_record_blocked_spectrum, Toast.LENGTH_SHORT).show();
             return;
         }
         if (mAudioService instanceof IAudioRecordable) {
@@ -513,6 +549,7 @@ public class FMService extends Service implements RadioServiceController, FMEven
         }
 
         mSessionActive = false;
+        mSpectrumActive = false;
         mAppliedAutoAf = null;
 
         if (mState.isRecording() && mAudioService instanceof IAudioRecordable) {
@@ -769,6 +806,34 @@ public class FMService extends Service implements RadioServiceController, FMEven
             }
             for (final EventListener listener : mEventListeners) {
                 listener.onSearchFailed();
+            }
+        });
+    }
+
+    @Override
+    public void onSpectrumPoint(final int frequencyKhz, final int rmssi, final int sinr) {
+        runOnMainThread(() -> {
+            if (mDestroyed) {
+                return;
+            }
+
+            for (final EventListener listener : mEventListeners) {
+                listener.onSpectrumPoint(frequencyKhz, rmssi, sinr);
+            }
+        });
+    }
+
+    @Override
+    public void onSpectrumDone(final boolean cancelled) {
+        runOnMainThread(() -> {
+            mSpectrumActive = false;
+
+            if (mDestroyed) {
+                return;
+            }
+
+            for (final EventListener listener : mEventListeners) {
+                listener.onSpectrumDone(cancelled);
             }
         });
     }

@@ -26,6 +26,7 @@ Release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`,
 | `src/radio/config.rs` | `StartupRegion`, `SignalThreshold`, `StartupConfig`, strict `enable` parser |
 | `src/radio/region.rs` | Region band limits, de-emphasis, RDS/RBDS defaults, frequency clamping |
 | `src/radio/scan.rs` | `ScanResultCollector` (bounded at 64, deduplicated, sorted) |
+| `src/radio/spectrum.rs` | Fixed 50 kHz spectrum sweep grid (`SPECTRUM_STEP_KHZ`, 3-sample `median_i32`) |
 | `src/radio/rmssi.rs` | Signed-low-byte `decode_rmssi()`, frequency list and hex dump formatting |
 | `src/radio/deadline.rs` | `monotonic_ms()` and testable `PeriodicDeadline` for 2 s signal polling |
 | `src/rds/ebu_latin.rs` | EBU Latin G0 (EN 50067 Annex E) → UTF-8 conversion |
@@ -40,9 +41,9 @@ Release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`,
 | `src/backend/factory.rs` | Runtime backend detection (`detect_backend_kind`, `classify_backend_kind`) and instantiation |
 | `src/backend/qcom_controls.rs` | Shared Qualcomm Tavarua/Iris private V4L2 CIDs (`0x0800_0000+`) and RDS text logger |
 | `src/backend/v4l2_base.rs` | `V4l2Handle` (atomic `fd_radio`, `set_ctrl`/`get_ctrl`) and 62.5 Hz ↔ kHz helpers |
-| `src/backend/v4l2_qcom/` | Qualcomm V4L2 (`QcomVariant::Iris`) and Richwave RTC6226 (`QcomVariant::Rtc6226`): `mod.rs`, `types.rs`, `events.rs`, `scan_state.rs`, `tests.rs` |
-| `src/backend/v4l2_exynos/` | Samsung Exynos S610 (`s610-radio`): `mod.rs`, `controls.rs`, `rds_decoder.rs` (3-byte block assembler → `RdsGroupDecoder`), `tests.rs` |
-| `src/backend/hci_qcom/` | Qualcomm direct FM HCI (`libfm-hci.so`): `mod.rs`, `protocol.rs`, `ffi.rs`, `events.rs`, `tests.rs` |
+| `src/backend/v4l2_qcom/` | Qualcomm V4L2 (`QcomVariant::Iris`) and Richwave RTC6226 (`QcomVariant::Rtc6226`): `mod.rs`, `types.rs`, `events.rs`, `scan_state.rs`, `spectrum.rs`, `tests.rs` |
+| `src/backend/v4l2_exynos/` | Samsung Exynos S610 (`s610-radio`): `mod.rs`, `controls.rs`, `rds_decoder.rs` (3-byte block assembler → `RdsGroupDecoder`), `spectrum.rs`, `tests.rs` |
+| `src/backend/hci_qcom/` | Qualcomm direct FM HCI (`libfm-hci.so`): `mod.rs`, `protocol.rs`, `ffi.rs`, `events.rs`, `spectrum.rs`, `tests.rs` |
 | `tests/` | External integration tests (`core_and_protocol.rs`, `protocol_and_router.rs`, `rds_and_rt_plus.rs`) |
 
 ## `unsafe` Boundary
@@ -111,8 +112,9 @@ success by an `"ok"` prefix on `data`, not by the JSON `ok` field.
 Commands:
 `init`, `enable`, `disable`, `setfreq`, `jump`, `seekhw`, `power_mode`,
 `set_stereo`, `set_soft_mute`, `set_notch_filter`, `set_signal_threshold`,
-`set_volume`, `set_force_use`, `set_antenna`, `set_region`, `set_spacing`,
-`searchhw`, `search_cancel`, `auto_af`, `slimbus`, `shutdown` (alias `exit`).
+`extended_signal_info`, `set_volume`, `set_force_use`, `set_antenna`,
+`set_region`, `set_spacing`, `searchhw`, `search_cancel`, `spectrum`,
+`spectrum_cancel`, `auto_af`, `slimbus`, `shutdown` (alias `exit`).
 
 - `enable` is strict — exactly seven unique `name=value` parameters in any order:
   `enable freq=<kHz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>`
@@ -121,7 +123,7 @@ Commands:
 
 Events:
 - `state` partial patches (`frequency`, `stereo`, `rmssi`, `sinr`, `rds.{ps,rt,pi,country,pty,ptyn,ct,tp,ta,ms,af,rt_plus}`) — deduplicated in `StdioEventSink` (`RadioStateCache`) against last published values.
-- `seek_done`, `search_progress` (`count`), `search_done` (sorted unique kHz array, max 64), `search_failed` (Exynos S610 mid-band `EINVAL`), `disabled`.
+- `seek_done`, `search_progress` (`count`), `search_done` (sorted unique kHz array, max 64), `search_failed` (Exynos S610 mid-band `EINVAL`), `spectrum_point` (`frequency`, optional `rmssi`/`sinr`), `spectrum_done` (`cancelled`), `disabled`.
 - PS/RT/PTYN text is converted from raw EBU Latin G0 to UTF-8 before JSON; `RtPlusContext` slices against raw pre-conversion bytes. `rds.ct` is local station time formatted `"YYYY-MM-DD HH:MM:00"`; `rds.ms` is `"music"`, `"speech"`, or `""`.
 
 ## Vendor & Driver Invariants (do not reorder without device evidence)

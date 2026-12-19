@@ -192,6 +192,28 @@ pub fn route_command(request: &str, host: &dyn CommandHost) -> Response {
 
             map_backend_result(backend.cancel_search())
         }
+        "spectrum" => {
+            if args.len() != 1 {
+                return Response::err(ERR_INVALID_CONFIG);
+            }
+
+            let Some(backend) = host.backend() else {
+                return Response::err(ERR_UNSUPPORTED);
+            };
+
+            map_backend_result(backend.start_spectrum())
+        }
+        "spectrum_cancel" => {
+            if args.len() != 1 {
+                return Response::err(ERR_INVALID_CONFIG);
+            }
+
+            let Some(backend) = host.backend() else {
+                return Response::err(ERR_UNSUPPORTED);
+            };
+
+            map_backend_result(backend.cancel_spectrum())
+        }
         "auto_af" => {
             if args.len() < 2 {
                 return Response::err(ERR_NO_ARG);
