@@ -121,7 +121,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
     @Override
     public void applyRoute(final boolean enabled, final AudioOutput output, final boolean updateVolume) {
         if (mParameterSink == null) {
-            logError("applyRoute: AudioManager is null", null);
+            Log.e(TAG, "applyRoute: AudioManager is null");
             return;
         }
 
@@ -130,7 +130,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
             clearForceSpeakerIfNeeded();
             final String fmStatus = mParameterSink.getParameters("fm_status");
 
-            logDebug("applyRoute(BLUETOOTH): fm_status=" + fmStatus);
+            Log.d(TAG, "applyRoute(BLUETOOTH): fm_status=" + fmStatus);
             sendAudioParameter("fm_mute", 1);
 
             if (!isFmStatusActive(fmStatus)) {
@@ -148,13 +148,13 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
                 ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 : AudioDeviceInfo.TYPE_WIRED_HEADPHONES;
         final int route = enabled ? (routeDevice | mDeviceOutFm) : routeDevice;
-        logDebug("applyRoute: enable=" + enabled + " output=" + output
+        Log.d(TAG, "applyRoute: enable=" + enabled + " output=" + output
                 + " routeDevice=" + routeDevice + " deviceOutFm=" + mDeviceOutFm + " route=" + route);
 
         if (mUseSonyPalSequence) {
             final String fmStatus = enabled ? mParameterSink.getParameters("fm_status") : null;
             final boolean fmAlreadyActive = isFmStatusActive(fmStatus);
-            logDebug("applyRoute: fm_status=" + fmStatus);
+            Log.d(TAG, "applyRoute: fm_status=" + fmStatus);
 
             // The SO-54C stock trace keeps handle_fm active during output changes
             // and changes only fm_routing. The captured stock route switch also toggles
@@ -196,11 +196,11 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
 
         if (enabled) {
             final String fmStatus = mParameterSink.getParameters("fm_status");
-            logDebug("applyRoute: fm_status=" + fmStatus);
+            Log.d(TAG, "applyRoute: fm_status=" + fmStatus);
             if (fmStatus != null && fmStatus.contains("1")) {
                 // AudioManager routing parameters use AudioSystem.DEVICE_OUT_* masks, not AudioDeviceInfo.TYPE_* constants.
                 final int resetRoute = mDeviceOutWiredHeadset | mDeviceOutFm;
-                logDebug("applyRoute: FM hardwareLoopback already active, resetting via fm_routing=" + resetRoute);
+                Log.d(TAG, "applyRoute: FM hardwareLoopback already active, resetting via fm_routing=" + resetRoute);
                 sendAudioParameter("fm_routing", resetRoute);
             }
             if (updateVolume) {
@@ -225,7 +225,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
         final int device = output == AudioOutput.SPEAKER
                 ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 : AudioDeviceInfo.TYPE_WIRED_HEADPHONES;
-        logDebug("onVolumeChanged: refreshing fm_volume for device=" + device);
+        Log.d(TAG, "onVolumeChanged: refreshing fm_volume for device=" + device);
         applyVolume(device);
     }
 
@@ -275,7 +275,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
             final float volume = mVolumeGainProvider.resolveMusicStreamGain(device);
             sendAudioParameter("fm_volume", String.valueOf(volume));
         } catch (Throwable t) {
-            logError("applyVolume failed", t);
+            Log.e(TAG, "applyVolume failed", t);
         }
     }
 
@@ -286,30 +286,10 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
     private void sendAudioParameter(final String key, final String value) {
         final String pair = key + "=" + value;
         try {
-            logDebug("setParameters: " + pair);
+            Log.d(TAG, "setParameters: " + pair);
             mParameterSink.setParameters(pair);
         } catch (Throwable t) {
-            logError("setParameters failed: " + pair, t);
-        }
-    }
-
-    private static void logDebug(final String message) {
-        try {
-            Log.d(TAG, message);
-        } catch (RuntimeException ignored) {
-            // Host JVM unit tests run against unmocked android.util.Log stubs.
-        }
-    }
-
-    private static void logError(final String message, final Throwable error) {
-        try {
-            if (error != null) {
-                Log.e(TAG, message, error);
-            } else {
-                Log.e(TAG, message);
-            }
-        } catch (RuntimeException ignored) {
-            // Host JVM unit tests run against unmocked android.util.Log stubs.
+            Log.e(TAG, "setParameters failed: " + pair, t);
         }
     }
 

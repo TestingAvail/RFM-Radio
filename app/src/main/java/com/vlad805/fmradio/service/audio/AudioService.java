@@ -306,7 +306,7 @@ public abstract class AudioService implements IAudioRecordable {
 		final AudioRouteController.Decision decision = mRouteController.onDevicesChanged(snapshotConnectedDevices());
 
 		if (decision.action == AudioRouteController.Decision.Action.STOP_PLAYBACK) {
-			logInfo("Active headset disconnected; requesting FM playback stop");
+			Log.i(TAG, "Active headset disconnected; requesting FM playback stop");
 			notifyDisconnectStopRequested();
 			return;
 		}
@@ -315,7 +315,7 @@ public abstract class AudioService implements IAudioRecordable {
 				decision.action == AudioRouteController.Decision.Action.APPLY_OUTPUT &&
 				decision.targetOutput != null
 		) {
-			logInfo("Audio devices changed; switching output " + decision.previousOutput + " -> " + decision.targetOutput);
+			Log.i(TAG, "Audio devices changed; switching output " + decision.previousOutput + " -> " + decision.targetOutput);
 			executeRouteChange(decision.targetOutput, decision.previousOutput);
 		}
 	}
@@ -344,14 +344,6 @@ public abstract class AudioService implements IAudioRecordable {
 		}
 
 		notifyOutputChanged(target);
-	}
-
-	private static void logInfo(final String message) {
-		try {
-			Log.i(TAG, message);
-		} catch (final RuntimeException ignored) {
-			// Host JVM unit tests run against unmocked android.util.Log stubs.
-		}
 	}
 
 	protected final void notifyOutputChanged(@NonNull final AudioOutput output) {

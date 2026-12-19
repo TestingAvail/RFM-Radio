@@ -571,7 +571,7 @@ public class RoutingAudioService extends AudioService {
 					continue;
 				}
 				if (!candidate.setPreferredFmDevice()) {
-					logWarn("createFmAudioRecord: setPreferredDevice(FM Tuner) rejected for source=" + source, null);
+					Log.w(TAG, "createFmAudioRecord: setPreferredDevice(FM Tuner) rejected for source=" + source);
 					candidate.release();
 					continue;
 				}
@@ -579,14 +579,14 @@ public class RoutingAudioService extends AudioService {
 				if (waitForVerifiedFmRoute(candidate, settleTimeoutMs, pollIntervalMs)) {
 					return candidate;
 				}
-				logWarn("createFmAudioRecord: routed device is not FM_TUNER for source=" + source, null);
+				Log.w(TAG, "createFmAudioRecord: routed device is not FM_TUNER for source=" + source);
 				try {
 					candidate.stop();
 				} catch (Throwable ignored) {
 				}
 				candidate.release();
 			} catch (Throwable t) {
-				logWarn("createFmAudioRecord: source=" + source + " failed", t);
+				Log.w(TAG, "createFmAudioRecord: source=" + source + " failed", t);
 				if (candidate != null) {
 					candidate.release();
 				}
@@ -619,18 +619,6 @@ public class RoutingAudioService extends AudioService {
 				Thread.currentThread().interrupt();
 				return false;
 			}
-		}
-	}
-
-	private static void logWarn(final String message, final Throwable error) {
-		try {
-			if (error != null) {
-				Log.w(TAG, message, error);
-			} else {
-				Log.w(TAG, message);
-			}
-		} catch (RuntimeException ignored) {
-			// Host JVM tests run with unmocked android.util.Log.
 		}
 	}
 

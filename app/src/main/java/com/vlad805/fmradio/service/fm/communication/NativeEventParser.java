@@ -98,7 +98,7 @@ public final class NativeEventParser {
             }
 
             default: {
-                logWarn("Unknown native message type: " + type);
+                Log.w(TAG, "Unknown native message type: " + type);
                 break;
             }
         }
@@ -111,7 +111,7 @@ public final class NativeEventParser {
         if (json.has("frequency")) {
             final int frequency = json.optInt("frequency", -1);
             if (frequency <= 0) {
-                logWarn("Invalid frequency payload");
+                Log.w(TAG, "Invalid frequency payload");
                 return null;
             }
             patch.setFrequency(frequency);
@@ -127,7 +127,7 @@ public final class NativeEventParser {
             } else {
                 final int rmssi = json.optInt("rmssi", Integer.MIN_VALUE);
                 if (rmssi < -128 || rmssi > 127) {
-                    logWarn("Invalid RMSSI payload");
+                    Log.w(TAG, "Invalid RMSSI payload");
                 } else {
                     patch.setRmssi(rmssi);
                 }
@@ -140,7 +140,7 @@ public final class NativeEventParser {
             } else {
                 final int sinr = json.optInt("sinr", Integer.MIN_VALUE);
                 if (sinr < -128 || sinr > 127) {
-                    logWarn("Invalid SINR payload");
+                    Log.w(TAG, "Invalid SINR payload");
                 } else {
                     patch.setSinr(sinr);
                 }
@@ -164,7 +164,7 @@ public final class NativeEventParser {
             if (rds.has("country")) {
                 final String country = rds.optString("country", "");
                 if (!country.isEmpty() && !country.matches("[A-Z]{2}")) {
-                    logWarn("Invalid country payload");
+                    Log.w(TAG, "Invalid country payload");
                     return null;
                 }
                 patch.setCountry(country);
@@ -173,7 +173,7 @@ public final class NativeEventParser {
             if (rds.has("pty")) {
                 final int pty = rds.optInt("pty", -1);
                 if (pty < 0) {
-                    logWarn("Invalid PTY payload");
+                    Log.w(TAG, "Invalid PTY payload");
                     return null;
                 }
                 patch.setPty(pty);
@@ -186,7 +186,7 @@ public final class NativeEventParser {
             if (rds.has("ct")) {
                 final String ct = rds.optString("ct", "").trim();
                 if (!ct.isEmpty() && !ct.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")) {
-                    logWarn("Invalid CT payload");
+                    Log.w(TAG, "Invalid CT payload");
                     return null;
                 }
                 patch.setCt(ct);
@@ -203,7 +203,7 @@ public final class NativeEventParser {
             if (rds.has("ms")) {
                 final String ms = rds.optString("ms", "").trim();
                 if (!ms.isEmpty() && !"music".equals(ms) && !"speech".equals(ms)) {
-                    logWarn("Invalid MS payload");
+                    Log.w(TAG, "Invalid MS payload");
                     return null;
                 }
                 patch.setMs(ms);
@@ -212,7 +212,7 @@ public final class NativeEventParser {
             if (rds.has("af")) {
                 final int[] af = parseIntArray(rds.optArray("af"));
                 if (af == null) {
-                    logWarn("Invalid AF payload");
+                    Log.w(TAG, "Invalid AF payload");
                     return null;
                 }
                 patch.setAf(af);
@@ -256,14 +256,6 @@ public final class NativeEventParser {
 
     private static String sanitizeRdsText(final String value) {
         return value.trim().replaceAll("\n", " ");
-    }
-
-    private static void logWarn(final String message) {
-        try {
-            Log.w(TAG, message);
-        } catch (final RuntimeException ignored) {
-            // Host JVM unit tests run with unmocked android.util.Log.
-        }
     }
 
     private static JsonObjectView wrapObject(@NonNull final JSONObject object) {
