@@ -90,7 +90,9 @@
             android:insetBottom="0dp"
             android:minHeight="0dp"
             android:text="@string/signal_inspector_tab_signal"
-            android:textSize="13sp" />
+            android:textColor="@color/selector_segmented_btn_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/selector_segmented_btn_bg" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/signal_inspector_tab_spectrum"
@@ -102,7 +104,9 @@
             android:insetBottom="0dp"
             android:minHeight="0dp"
             android:text="@string/signal_inspector_tab_spectrum"
-            android:textSize="13sp" />
+            android:textColor="@color/selector_segmented_btn_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/selector_segmented_btn_bg" />
     </com.google.android.material.button.MaterialButtonToggleGroup>
 
     <!-- Signal tab content -->
@@ -328,7 +332,9 @@
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
                         android:text="@string/signal_inspector_spectrum_scan"
-                        android:textSize="12sp" />
+                        android:textColor="?attr/colorOnPrimaryContainer"
+                        android:textSize="12sp"
+                        app:backgroundTint="?attr/colorPrimaryContainer" />
                 </LinearLayout>
 
                 <com.google.android.material.progressindicator.LinearProgressIndicator
@@ -370,7 +376,9 @@
                             android:paddingStart="12dp"
                             android:paddingEnd="12dp"
                             android:text="@string/signal_inspector_rssi"
-                            android:textSize="11sp" />
+                            android:textColor="@color/selector_segmented_btn_text"
+                            android:textSize="11sp"
+                            app:backgroundTint="@color/selector_segmented_btn_bg" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/signal_inspector_spectrum_metric_sinr"
@@ -384,7 +392,9 @@
                             android:paddingStart="12dp"
                             android:paddingEnd="12dp"
                             android:text="@string/signal_inspector_sinr"
-                            android:textSize="11sp" />
+                            android:textColor="@color/selector_segmented_btn_text"
+                            android:textSize="11sp"
+                            app:backgroundTint="@color/selector_segmented_btn_bg" />
                     </com.google.android.material.button.MaterialButtonToggleGroup>
 
                     <View
