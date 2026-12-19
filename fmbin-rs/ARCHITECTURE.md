@@ -73,36 +73,48 @@ Android
 | `fmbin-rs/src/main.rs` | Process entrypoint (`--probe`), `ProcessHost`, backend lifetime, signal shutdown, `_exit()` for `hci_qcom` |
 | `fmbin-rs/src/log.rs` | `Logger` + `log_msg!` writing `{prefix}/{scope:<7}: {msg}` to stderr |
 | `fmbin-rs/src/protocol/` | `stdio.rs` (command loop + periodic signal poll), `frame.rs` (strict `<id>\t<cmd>`), `command.rs` (router), `state.rs` (patch structs), `json.rs` (`serde_json` + deduplicating state cache) |
-| `fmbin-rs/src/radio/` | `config.rs` (strict `enable` parser), `region.rs` (region limits/mappings), `scan.rs` (`ScanResultCollector`), `rmssi.rs`, `deadline.rs` |
+| `fmbin-rs/src/radio/` | `config.rs` (strict `enable` parser), `region.rs` (region limits/mappings), `scan.rs` (`ScanResultCollector`), `spectrum.rs` (50 kHz sweep grid & median), `rmssi.rs`, `deadline.rs` |
 | `fmbin-rs/src/rds/` | `ebu_latin.rs`, `group_decoder.rs` (shared 4-block raw RDS decoder for `v4l2_exynos` and `hci_qcom`), `parser.rs`, `rt_plus.rs` |
-| `fmbin-rs/src/sys/` | `v4l2_abi.rs` (mirrored kernel ABI), `v4l2_device.rs` (safe ioctl wrapper), `signal.rs`, `android.rs` (system properties + `AudioSystem::setForceUse`) |
+| `fmbin-rs/src/sys/` | `v4l2_abi.rs` (mirrored kernel ABI), `v4l2.rs` (safe ioctl wrapper), `signal.rs`, `android.rs` (system properties + `AudioSystem::setForceUse`) |
 | `fmbin-rs/src/backend/` | `mod.rs` (`Backend` trait, `BackendKind`), `factory.rs` (runtime detection & construction), `qcom_controls.rs`, `v4l2_base.rs` |
 
 ### Qualcomm FM HCI Layer (`fmbin-rs/src/backend/hci_qcom/`)
 
 | Path | Responsibility |
 | --- | --- |
-| `mod.rs` | `HciQcomBackend`, HCI enable/disable/tune/seek/scan/metrics, 15 s single-seek watchdog |
-| `events.rs` | `HciCore`, synchronous `CMD_COMPLETE` / `CMD_STATUS` waiters, processed + validated raw 4A/10A RDS, scan state |
-| `ffi.rs` | `dlopen("libfm-hci.so")`, `FmHciTransport` trait, `calloc`/`free` memory contract, `extern "C"` callbacks |
+| `mod.rs` | `HciQcomBackend` public `Backend` facade, enable/disable/tune/seek/scan/metrics, 15 s single-seek watchdog |
 | `protocol.rs` | Frozen `libfm-hci.so` C ABI (`fm_hci_init`/`transmit`/`close`), opcodes, events, packet structs |
+| `state.rs` | `HciCore`, `HciState`, `PendingCmd`, busy/expiration checks, timeout constants |
+| `tuner.rs` | Raw/sync HCI command transmit (`send_cmd_*`), `apply_recv_conf`, `apply_signal_threshold`, `apply_mute` |
+| `rds.rs` | `apply_rds_config`, processed PS/RT/ECC/RT+/AF and validated raw 4A/10A RDS handlers |
+| `events.rs` | `HciEventHandler` dispatch, `CMD_COMPLETE` / `CMD_STATUS` waiters, tune/stereo/search/station-param handlers |
+| `ffi.rs` | `dlopen("libfm-hci.so")`, `FmHciTransport` trait, `calloc`/`free` memory contract, `extern "C"` callbacks |
+| `spectrum.rs` | 50 kHz band spectrum sweep worker |
 
 ### Qualcomm V4L2 & Richwave RTC6226 Layer (`fmbin-rs/src/backend/v4l2_qcom/`)
 
 | Path | Responsibility |
 | --- | --- |
-| `mod.rs` | `V4l2QcomBackend` (serves both `v4l2_qcom` and `v4l2_rtc6226`), bootstrap mode fallback, receiver controls, tuning, search |
-| `events.rs` | Tavarua event IDs, event loop and shutdown, private buffer reads, RTC6226 `read()` RDS transport |
-| `scan_state.rs` | Testable sequential-scan collection and cancellation state |
-| `types.rs` | Qualcomm V4L2 buffer indices, RDS group masks, receiver types and state |
+| `mod.rs` | `V4l2QcomBackend` public `Backend` facade (serves both `v4l2_qcom` and `v4l2_rtc6226`) |
+| `protocol.rs` | Qualcomm V4L2 buffer indices, Tavarua event IDs, RDS group masks, receiver enums and config structs |
+| `state.rs` | `QcomCore`, `QcomVariant`, `QcomSysOps`, testable `V4l2ScanState` seek/scan state machine |
+| `tuner.rs` | Low-level V4L2 controls (`apply_*`, `read_*`, `start_hw_seek`, `publish_metrics`) |
+| `rds.rs` | `apply_rds_config` and V4L2 buffer extractors (PS, RT, AF, raw ECC, RT+, eRT) |
+| `events.rs` | Async event loop, private `VIDIOC_DQBUF` reads, RTC6226 FIFO `read()` transport |
+| `bootstrap.rs` | `classify_v4l2_bootstrap_mode`, `fm_dl`/`fm_qsoc_patches`/direct open, prepare/setup/disable/rollback, event thread lifecycle |
+| `spectrum.rs` | 50 kHz band spectrum sweep worker |
 
 ### Samsung Exynos S610 Layer (`fmbin-rs/src/backend/v4l2_exynos/`)
 
 | Path | Responsibility |
 | --- | --- |
-| `mod.rs` | `V4l2ExynosBackend`, S610 controls, `kHz * 16000` units, hardware volume, top-of-band seek handling |
-| `controls.rs` | Samsung S610 V4L2 control IDs |
-| `rds_decoder.rs` | `S610RdsDecoder` wrapping shared `RdsGroupDecoder` |
+| `mod.rs` | `V4l2ExynosBackend` public `Backend` facade and `Drop` |
+| `protocol.rs` | Samsung S610 V4L2 control IDs, bitmasks, and `FAC_VALUE` frequency multiplier |
+| `state.rs` | `ExynosCore`, `VolumeState`, busy/worker state |
+| `tuner.rs` | `open_device`, `apply_*` / `read_*` S610 controls (`kHz * 16000` units, inverted mute, band limits, metrics, volume sync) |
+| `rds.rs` | `S610RdsDecoder` (wrapping shared `RdsGroupDecoder`), `apply_rds`, FIFO drain, and polling `rds_worker` |
+| `search.rs` | `O_NONBLOCK` `start_hw_seek`, `seek_worker`, bounded `search_worker` with top-of-band `EINVAL` handling, `stop_search_thread` |
+| `spectrum.rs` | 50 kHz band spectrum sweep worker |
 
 ### Android Bridge
 

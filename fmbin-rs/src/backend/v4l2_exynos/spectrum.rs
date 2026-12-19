@@ -4,20 +4,14 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use crate::backend::v4l2_exynos::{ExynosCore, controls, get_exynos_band_bounds};
+use crate::backend::v4l2_exynos::protocol;
+use crate::backend::v4l2_exynos::state::ExynosCore;
+use crate::backend::v4l2_exynos::tuner::get_exynos_band_bounds;
 use crate::log_msg;
 use crate::radio::spectrum;
 
 impl ExynosCore {
-    pub(crate) fn spectrum_worker(&self) {
-        struct RunningGuard<'a>(&'a ExynosCore);
-        impl Drop for RunningGuard<'_> {
-            fn drop(&mut self) {
-                self.0.finish_search_worker();
-            }
-        }
-        let _running_guard = RunningGuard(self);
-
+    pub(super) fn spectrum_worker(&self) {
         let region = *self.region.lock().unwrap();
         let (lower_khz, upper_khz) = get_exynos_band_bounds(region);
         let saved_khz = self.current_frequency_khz.load(Ordering::Acquire);
@@ -65,7 +59,7 @@ impl ExynosCore {
 
                 let tuned = {
                     let _ioctl = self.ioctl_lock.lock().unwrap();
-                    self.tune_frequency_khz(freq)
+                    self.apply_frequency_khz(freq)
                 };
 
                 if !tuned {
@@ -98,8 +92,8 @@ impl ExynosCore {
                             (None, None)
                         } else {
                             (
-                                self.v4l2.get_ctrl(controls::S610_CID_RSSI_CURR),
-                                self.v4l2.get_ctrl(controls::S610_CID_SNR_CURR),
+                                self.v4l2.get_ctrl(protocol::S610_CID_RSSI_CURR),
+                                self.v4l2.get_ctrl(protocol::S610_CID_SNR_CURR),
                             )
                         }
                     };
@@ -138,13 +132,13 @@ impl ExynosCore {
                 self.reset_rds_state();
 
                 if self.enabled.load(Ordering::Acquire) {
-                    let _ = self.tune_frequency_khz(saved_khz);
+                    let _ = self.apply_frequency_khz(saved_khz);
                     self.rds_generation.fetch_add(1, Ordering::AcqRel);
                     {
                         let mut vol = self.volume.lock().unwrap();
                         let target = vol.desired;
 
-                        if self.v4l2.set_ctrl(controls::S610_CID_AUDIO_VOLUME, target) {
+                        if self.v4l2.set_ctrl(protocol::S610_CID_AUDIO_VOLUME, target) {
                             vol.applied = Some(target);
                         }
                     }

@@ -7,525 +7,32 @@
 pub mod events;
 pub mod ffi;
 pub mod protocol;
+mod rds;
 mod spectrum;
+mod state;
+mod tuner;
 
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::backend::hci_qcom::ffi::{FmHciTransport, HciEventHandler, RealFmHciTransport};
+use crate::backend::hci_qcom::state::{
+    CLOSE_TIMEOUT_MS, CMD_TIMEOUT_MS, ENABLE_TIMEOUT_MS, HciCore, METRIC_TIMEOUT_MS,
+    SHUTDOWN_TIMEOUT_MS,
+};
 use crate::backend::{Backend, BackendKind, BackendResult};
-use crate::log::Logger;
 use crate::log_msg;
 use crate::protocol::state::EventSink;
 use crate::radio::config::{SignalThreshold, StartupConfig, StartupRegion};
-use crate::radio::region::{FM_EMPHASIS_50_US, FM_RDS_STANDARD_RDS, get_region_profile};
-use crate::radio::scan::ScanResultCollector;
-use crate::rds::parser::RdsPtynAssembler;
-use crate::rds::rt_plus::RtPlusContext;
-
-const HCI_LOG: Logger = Logger::new("hci");
-
-const CMD_TIMEOUT_MS: u64 = 2000;
-const ENABLE_TIMEOUT_MS: u64 = 3000;
-const SHUTDOWN_TIMEOUT_MS: u64 = 2000;
-const CLOSE_TIMEOUT_MS: u64 = 500;
-const METRIC_TIMEOUT_MS: u64 = 5000;
-const SEEK_TIMEOUT_MS: u64 = 15_000;
-
-#[derive(Default)]
-pub(crate) struct PendingCmd {
-    pub(crate) active: bool,
-    pub(crate) opcode: u16,
-    pub(crate) completed: bool,
-    pub(crate) status: u8,
-    pub(crate) payload: Vec<u8>,
-}
-
-pub(crate) struct HciState {
-    pub(crate) initialized: bool,
-    pub(crate) enabled: bool,
-    pub(crate) disable_pending: bool,
-    pub(crate) receiver_cleanup_needed: bool,
-    pub(crate) close_done: bool,
-    pub(crate) slimbus_enabled: bool,
-
-    pub(crate) low_power: bool,
-    pub(crate) stereo_requested: bool,
-    pub(crate) auto_af: bool,
-    pub(crate) soft_mute: bool,
-    pub(crate) antenna: i32,
-    pub(crate) notch_filter_mode: i32,
-    pub(crate) signal_threshold: SignalThreshold,
-
-    pub(crate) region: StartupRegion,
-    pub(crate) lower_band_khz: i32,
-    pub(crate) upper_band_khz: i32,
-    pub(crate) spacing_khz: i32,
-    pub(crate) emphasis: i32,
-    pub(crate) rds_standard: i32,
-
-    pub(crate) confirmed_frequency_khz: u32,
-    pub(crate) current_frequency_khz: u32,
-    pub(crate) tune_pending: bool,
-    pub(crate) tune_started_at: Option<Instant>,
-    pub(crate) scan_start_tune_freq_khz: Option<i32>,
-    pub(crate) scan_start_tune_failed: bool,
-    pub(crate) seek_active: bool,
-    pub(crate) seek_started_at: Option<Instant>,
-    pub(crate) seek_complete_received: bool,
-    pub(crate) seek_tune_received: bool,
-    pub(crate) scan_active: bool,
-    pub(crate) scan_muted: bool,
-    pub(crate) last_scan_frequency_khz: i32,
-    pub(crate) scan_result: ScanResultCollector,
-
-    pub(crate) spectrum_active: bool,
-    pub(crate) spectrum_cancel: bool,
-    pub(crate) spectrum_tune_target_khz: Option<i32>,
-    pub(crate) spectrum_tune_failed: bool,
-    pub(crate) spectrum_tune_rssi: Option<i32>,
-    pub(crate) spectrum_tune_sinr: Option<i32>,
-
-    pub(crate) metric_pending: bool,
-    pub(crate) metric_started_at: Option<Instant>,
-
-    pub(crate) pending_cmd: PendingCmd,
-
-    pub(crate) rt_plus: RtPlusContext,
-    pub(crate) ptyn_assembler: RdsPtynAssembler,
-    pub(crate) last_ct: String,
-    pub(crate) last_rt_plus: Option<[u8; 15]>,
-    pub(crate) last_ecc: Option<[u8; 12]>,
-    pub(crate) last_tp: Option<bool>,
-    pub(crate) last_ta: Option<bool>,
-    pub(crate) last_ms: Option<bool>,
-}
-
-impl HciState {
-    fn new(log: Logger) -> Self {
-        Self {
-            initialized: false,
-            enabled: false,
-            disable_pending: false,
-            receiver_cleanup_needed: false,
-            close_done: false,
-            slimbus_enabled: false,
-            low_power: false,
-            stereo_requested: true,
-            auto_af: false,
-            soft_mute: true,
-            antenna: 0,
-            notch_filter_mode: 0,
-            signal_threshold: SignalThreshold::Weak,
-            region: StartupRegion::Europe,
-            lower_band_khz: 87_500,
-            upper_band_khz: 108_000,
-            spacing_khz: 100,
-            emphasis: FM_EMPHASIS_50_US,
-            rds_standard: FM_RDS_STANDARD_RDS,
-            confirmed_frequency_khz: 87_500,
-            current_frequency_khz: 87_500,
-            tune_pending: false,
-            tune_started_at: None,
-            scan_start_tune_freq_khz: None,
-            scan_start_tune_failed: false,
-            seek_active: false,
-            seek_started_at: None,
-            seek_complete_received: false,
-            seek_tune_received: false,
-            scan_active: false,
-            scan_muted: false,
-            last_scan_frequency_khz: 0,
-            scan_result: ScanResultCollector::new(),
-            spectrum_active: false,
-            spectrum_cancel: false,
-            spectrum_tune_target_khz: None,
-            spectrum_tune_failed: false,
-            spectrum_tune_rssi: None,
-            spectrum_tune_sinr: None,
-            metric_pending: false,
-            metric_started_at: None,
-            pending_cmd: PendingCmd::default(),
-            rt_plus: RtPlusContext::new(log),
-            ptyn_assembler: RdsPtynAssembler::new(),
-            last_ct: String::new(),
-            last_rt_plus: None,
-            last_ecc: None,
-            last_tp: None,
-            last_ta: None,
-            last_ms: None,
-        }
-    }
-
-    pub(crate) fn apply_region_profile(&mut self, region: StartupRegion) {
-        let profile = get_region_profile(region);
-        self.region = region;
-        self.lower_band_khz = profile.lower_frequency_khz as i32;
-        self.upper_band_khz = profile.upper_frequency_khz as i32;
-        self.emphasis = profile.emphasis;
-        self.rds_standard = profile.rds_standard;
-    }
-
-    pub(crate) fn reset_seek(&mut self) {
-        self.seek_active = false;
-        self.seek_started_at = None;
-        self.seek_complete_received = false;
-        self.seek_tune_received = false;
-    }
-
-    pub(crate) fn reset_scan(&mut self) {
-        self.scan_active = false;
-        self.scan_start_tune_freq_khz = None;
-        self.scan_start_tune_failed = false;
-        self.last_scan_frequency_khz = 0;
-        self.scan_result.reset();
-    }
-
-    pub(crate) fn clear_expired_tune_pending(&mut self, now: Instant, timeout_ms: u64) -> bool {
-        if !self.tune_pending || self.scan_start_tune_freq_khz.is_some() {
-            return false;
-        }
-
-        let expired = self.tune_started_at.is_some_and(|started| {
-            now.saturating_duration_since(started).as_millis() as u64 >= timeout_ms
-        });
-
-        if expired {
-            self.tune_pending = false;
-            self.tune_started_at = None;
-            self.current_frequency_khz = self.confirmed_frequency_khz;
-        }
-
-        expired
-    }
-
-    pub(crate) fn clear_expired_seek(&mut self, now: Instant, timeout_ms: u64) -> bool {
-        if !self.seek_active {
-            return false;
-        }
-
-        let expired = self.seek_started_at.is_some_and(|started| {
-            now.saturating_duration_since(started).as_millis() as u64 >= timeout_ms
-        });
-
-        if expired {
-            self.reset_seek();
-        }
-
-        expired
-    }
-
-    pub(crate) fn reset_rds(&mut self) {
-        self.rt_plus.reset();
-        self.ptyn_assembler.reset();
-        self.last_ct.clear();
-        self.last_rt_plus = None;
-        self.last_ecc = None;
-        self.last_tp = None;
-        self.last_ta = None;
-        self.last_ms = None;
-    }
-
-    pub(crate) fn is_rds_event_active(&self) -> bool {
-        self.enabled
-            && !self.scan_active
-            && !self.seek_active
-            && !self.tune_pending
-            && !self.spectrum_active
-    }
-}
-
-pub(crate) struct HciCore {
-    pub(crate) log: Logger,
-    pub(crate) transport: Arc<dyn FmHciTransport>,
-    pub(crate) sink: Arc<dyn EventSink>,
-    pub(crate) state: Mutex<HciState>,
-    pub(crate) cmd_tx_lock: Mutex<()>,
-    pub(crate) cmd_cond: Condvar,
-    pub(crate) event_cond: Condvar,
-    pub(crate) scan_tune_timeout_ms: u64,
-    pub(crate) tune_pending_timeout_ms: u64,
-    pub(crate) seek_timeout_ms: u64,
-    pub(crate) spectrum_settle_ms: AtomicU64,
-    pub(crate) spectrum_sample_gap_ms: AtomicU64,
-    pub(crate) spectrum_thread: Mutex<Option<JoinHandle<()>>>,
-}
-
-impl HciCore {
-    fn new(transport: Arc<dyn FmHciTransport>, sink: Arc<dyn EventSink>) -> Arc<Self> {
-        Self::new_with_timeouts(
-            transport,
-            sink,
-            CMD_TIMEOUT_MS,
-            CMD_TIMEOUT_MS,
-            SEEK_TIMEOUT_MS,
-        )
-    }
-
-    fn new_with_timeouts(
-        transport: Arc<dyn FmHciTransport>,
-        sink: Arc<dyn EventSink>,
-        scan_tune_timeout_ms: u64,
-        tune_pending_timeout_ms: u64,
-        seek_timeout_ms: u64,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            log: HCI_LOG,
-            transport,
-            sink,
-            state: Mutex::new(HciState::new(HCI_LOG)),
-            cmd_tx_lock: Mutex::new(()),
-            cmd_cond: Condvar::new(),
-            event_cond: Condvar::new(),
-            scan_tune_timeout_ms,
-            tune_pending_timeout_ms,
-            seek_timeout_ms,
-            spectrum_settle_ms: AtomicU64::new(0),
-            spectrum_sample_gap_ms: AtomicU64::new(0),
-            spectrum_thread: Mutex::new(None),
-        })
-    }
-
-    pub(crate) fn send_cmd_raw(&self, opcode: u16, payload: &[u8]) -> Result<(), &'static str> {
-        match self.transport.transmit(opcode, payload) {
-            Ok(()) => Ok(()),
-            Err(ret) => {
-                log_msg!(
-                    self.log,
-                    "hci",
-                    "tx failed opcode=0x{opcode:04x} len={} ret={ret}",
-                    payload.len()
-                );
-                Err("FM HCI transmit failed")
-            }
-        }
-    }
-
-    fn send_cmd_sync(&self, opcode: u16, payload: &[u8], timeout_ms: u64) -> Option<(u8, Vec<u8>)> {
-        let _tx_guard = self.cmd_tx_lock.lock().unwrap();
-
-        {
-            let mut s = self.state.lock().unwrap();
-            s.pending_cmd = PendingCmd {
-                active: true,
-                opcode,
-                completed: false,
-                status: 0xFF,
-                payload: Vec::new(),
-            };
-        }
-
-        if self.send_cmd_raw(opcode, payload).is_err() {
-            self.state.lock().unwrap().pending_cmd.active = false;
-            return None;
-        }
-
-        let guard = self.state.lock().unwrap();
-        let (mut s, _) = self
-            .cmd_cond
-            .wait_timeout_while(guard, Duration::from_millis(timeout_ms), |st| {
-                !st.pending_cmd.completed
-            })
-            .unwrap();
-
-        let done = s.pending_cmd.completed;
-        let status = s.pending_cmd.status;
-        let rsp = std::mem::take(&mut s.pending_cmd.payload);
-        s.pending_cmd.active = false;
-
-        if !done {
-            log_msg!(
-                self.log,
-                "hci",
-                "timeout waiting for CMD_COMPLETE opcode=0x{opcode:04x}"
-            );
-            return None;
-        }
-
-        Some((status, rsp))
-    }
-
-    fn send_cmd_sync_ok(
-        &self,
-        opcode: u16,
-        payload: &[u8],
-        error_message: &'static str,
-        timeout_ms: u64,
-    ) -> BackendResult {
-        let Some((status, _)) = self.send_cmd_sync(opcode, payload, timeout_ms) else {
-            log_msg!(self.log, "error", "{error_message}");
-            return Err(error_message);
-        };
-
-        if status != protocol::FM_HC_STATUS_SUCCESS {
-            log_msg!(
-                self.log,
-                "hci",
-                "opcode=0x{opcode:04x} failed controller status={status}"
-            );
-            log_msg!(self.log, "error", "{error_message}");
-            return Err(error_message);
-        }
-
-        Ok(())
-    }
-
-    fn apply_recv_conf(&self) -> BackendResult {
-        let conf = {
-            let s = self.state.lock().unwrap();
-            protocol::HciFmRecvConfReq {
-                emphasis: s.emphasis as u8,
-                ch_spacing: protocol::map_spacing_to_hci(s.spacing_khz),
-                rds_std: s.rds_standard as u8,
-                hlsi: 0,
-                band_low_limit: s.lower_band_khz,
-                band_high_limit: s.upper_band_khz,
-            }
-        };
-
-        log_msg!(
-            self.log,
-            "setup",
-            "set recv_conf band={}..{} spacing={} emphasis={} rds_std={}",
-            conf.band_low_limit,
-            conf.band_high_limit,
-            conf.ch_spacing,
-            conf.emphasis,
-            conf.rds_std
-        );
-
-        self.send_cmd_sync_ok(
-            protocol::HCI_OP_SET_RECV_CONF,
-            &conf.to_bytes(),
-            "failed to apply receiver configuration",
-            CMD_TIMEOUT_MS,
-        )
-    }
-
-    fn apply_rds_config(&self, low_power: bool, auto_af: bool) -> BackendResult {
-        let event_mask = if low_power {
-            0x00
-        } else {
-            protocol::HCI_EVENT_MASK_NORMAL
-        };
-
-        self.send_cmd_sync_ok(
-            protocol::HCI_OP_SET_EVENT_MASK,
-            &[event_mask],
-            "failed to set HCI event mask",
-            CMD_TIMEOUT_MS,
-        )?;
-
-        let raw_req = protocol::HciFmRdsGrpReq {
-            rds_grp_enable_mask: if low_power {
-                0
-            } else {
-                protocol::HCI_RAW_RDS_GROUP_MASK_DEFAULT as i32
-            },
-            rds_buf_size: 1,
-            en_rds_change_filter: 0,
-        };
-
-        self.send_cmd_sync_ok(
-            protocol::HCI_OP_SET_RDS_GRP_MASK,
-            &raw_req.to_bytes(),
-            "failed to set raw RDS group mask",
-            CMD_TIMEOUT_MS,
-        )?;
-
-        let mut proc_mask = if auto_af {
-            protocol::HCI_RDS_PROC_AF_JUMP_BIT
-        } else {
-            0
-        };
-
-        if !low_power {
-            proc_mask |= protocol::HCI_RDS_PROC_NORMAL_MASK;
-        }
-
-        self.send_cmd_sync_ok(
-            protocol::HCI_OP_SET_RDS_GRP_PROC,
-            &proc_mask.to_le_bytes(),
-            "failed to set RDS group processing",
-            CMD_TIMEOUT_MS,
-        )
-    }
-
-    fn apply_signal_threshold(&self) -> BackendResult {
-        let threshold = self.state.lock().unwrap().signal_threshold;
-        let preset = threshold.preset();
-
-        log_msg!(
-            self.log,
-            "search",
-            "set signal_threshold={} qcom_level={} sinr_db={}",
-            threshold.as_str(),
-            preset.qcom_signal_level,
-            preset.sinr_threshold_db
-        );
-
-        let sig_level = preset.qcom_signal_level as u8;
-        self.send_cmd_sync_ok(
-            protocol::HCI_OP_SET_SIGNAL_THRESHOLD,
-            &[sig_level],
-            "failed to set signal threshold",
-            CMD_TIMEOUT_MS,
-        )?;
-
-        // Best-effort read-modify-write of channel detection SINR threshold.
-        let current_det = self
-            .send_cmd_sync(protocol::HCI_OP_GET_CH_DET_THRESHOLD, &[], CMD_TIMEOUT_MS)
-            .filter(|(status, _)| *status == protocol::FM_HC_STATUS_SUCCESS)
-            .and_then(|(_, rsp)| protocol::HciFmChDetThreshold::from_bytes(&rsp));
-
-        if let Some(mut det) = current_det {
-            det.sinr = preset.sinr_threshold_db as i8;
-            let _ = self.send_cmd_sync(
-                protocol::HCI_OP_SET_CH_DET_THRESHOLD,
-                &det.to_bytes(),
-                CMD_TIMEOUT_MS,
-            );
-        }
-
-        Ok(())
-    }
-
-    pub(crate) fn set_scan_mute(&self, muted: bool) {
-        let soft_mute = {
-            let mut s = self.state.lock().unwrap();
-
-            if muted {
-                s.scan_muted = true;
-            } else if !s.scan_muted {
-                return;
-            } else {
-                s.scan_muted = false;
-            }
-
-            if !s.enabled {
-                return;
-            }
-
-            s.soft_mute
-        };
-
-        let req = protocol::HciFmMuteModeReq {
-            hard_mute: if muted { 3 } else { 0 },
-            soft_mute: u8::from(soft_mute),
-        };
-        let _ = self.send_cmd_raw(protocol::HCI_OP_SET_MUTE_MODE, &req.to_bytes());
-    }
-}
 
 pub struct HciQcomBackend {
-    pub(crate) core: Arc<HciCore>,
+    core: Arc<HciCore>,
 }
 
 impl HciQcomBackend {
@@ -540,7 +47,7 @@ impl HciQcomBackend {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_transport_and_timeouts(
+    fn with_transport_and_timeouts(
         transport: Arc<dyn FmHciTransport>,
         sink: Arc<dyn EventSink>,
         scan_tune_timeout_ms: u64,
@@ -559,7 +66,7 @@ impl HciQcomBackend {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_spectrum_timing_for_test(&self, settle_ms: u64, sample_gap_ms: u64) {
+    fn set_spectrum_timing_for_test(&self, settle_ms: u64, sample_gap_ms: u64) {
         self.core
             .spectrum_settle_ms
             .store(settle_ms, Ordering::Release);
@@ -955,7 +462,7 @@ impl Backend for HciQcomBackend {
             s.upper_band_khz
         };
 
-        self.core.set_scan_mute(true);
+        self.core.apply_mute(true);
 
         if self
             .core
@@ -967,7 +474,7 @@ impl Backend for HciQcomBackend {
             s.tune_started_at = None;
             s.reset_scan();
             drop(s);
-            self.core.set_scan_mute(false);
+            self.core.apply_mute(false);
             log_msg!(
                 self.core.log,
                 "error",
@@ -1000,7 +507,7 @@ impl Backend for HciQcomBackend {
                 s.tune_started_at = None;
                 s.reset_scan();
                 drop(s);
-                self.core.set_scan_mute(false);
+                self.core.apply_mute(false);
                 log_msg!(
                     self.core.log,
                     "error",
@@ -1026,7 +533,7 @@ impl Backend for HciQcomBackend {
             .is_err()
         {
             self.core.state.lock().unwrap().reset_scan();
-            self.core.set_scan_mute(false);
+            self.core.apply_mute(false);
             log_msg!(self.core.log, "error", "failed to start scan");
             return Err("failed to start scan");
         }
@@ -1052,7 +559,7 @@ impl Backend for HciQcomBackend {
             "failed to cancel search",
             CMD_TIMEOUT_MS,
         );
-        self.core.set_scan_mute(false);
+        self.core.apply_mute(false);
         result
     }
 
@@ -1060,7 +567,7 @@ impl Backend for HciQcomBackend {
         let (saved_freq_khz, saved_spacing_khz, lower_khz, upper_khz) = {
             let mut s = self.core.state.lock().unwrap();
 
-            if !s.enabled || s.scan_active || s.seek_active || s.spectrum_active {
+            if !s.enabled || s.is_busy() {
                 log_msg!(
                     self.core.log,
                     "spectrum",
@@ -1345,12 +852,7 @@ impl Backend for HciQcomBackend {
                 );
             }
 
-            let busy = !s.enabled
-                || s.disable_pending
-                || s.tune_pending
-                || s.seek_active
-                || s.scan_active
-                || s.spectrum_active;
+            let busy = !s.enabled || s.disable_pending || s.tune_pending || s.is_busy();
 
             if busy {
                 return false;

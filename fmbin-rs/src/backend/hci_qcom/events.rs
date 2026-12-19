@@ -1,25 +1,12 @@
-//! Asynchronous FM HCI event handlers for [`HciCore`].
+//! Asynchronous FM HCI event dispatch and non-RDS event handlers for [`HciCore`].
 
 use crate::backend::hci_qcom::ffi::HciEventHandler;
-use crate::backend::hci_qcom::{HciCore, HciState, protocol};
-use crate::backend::qcom_controls::log_qcom_rds_text;
+use crate::backend::hci_qcom::protocol;
+use crate::backend::hci_qcom::state::HciCore;
 use crate::log_msg;
 use crate::protocol::state::{MetricPatch, RadioStatePatch};
-use crate::radio::rmssi::{decode_rmssi, format_frequency_list_khz, format_hex_dump};
+use crate::radio::rmssi::decode_rmssi;
 use crate::radio::scan::{MAX_SCAN_STATIONS, ScanAddResult};
-use crate::rds::parser;
-
-impl HciState {
-    fn update_tp(&mut self, tp: bool, patch: &mut RadioStatePatch) -> bool {
-        if self.last_tp == Some(tp) {
-            return false;
-        }
-
-        self.last_tp = Some(tp);
-        patch.tp = Some(tp);
-        true
-    }
-}
 
 impl HciEventHandler for HciCore {
     fn on_hci_event(&self, evt_code: u8, params: &[u8]) {
@@ -178,7 +165,7 @@ impl HciCore {
         }
 
         if emit_search_failed {
-            self.set_scan_mute(false);
+            self.apply_mute(false);
             self.sink.send_native_event("search_failed");
         }
 
@@ -187,6 +174,8 @@ impl HciCore {
         }
     }
 
+    /// Handles `EV_TUNE_STATUS` across normal tunes, rapid jump coalescing, scan setup/collection,
+    /// single-seek completion (paired with `EV_SEARCH_COMPLETE`), and spectrum sweep points.
     fn handle_tune_status(&self, params: &[u8]) {
         let Some(st) = protocol::HciEvTuneStatus::from_bytes(params) else {
             return;
@@ -332,7 +321,7 @@ impl HciCore {
         {
             let s = self.state.lock().unwrap();
 
-            if s.scan_active || s.seek_active || s.spectrum_active {
+            if s.is_busy() {
                 return;
             }
         }
@@ -342,397 +331,8 @@ impl HciCore {
         self.sink.send_radio_state_patch(&patch);
     }
 
-    fn handle_rds_lock_status(&self, params: &[u8]) {
-        let Some(&flag) = params.first() else {
-            return;
-        };
-
-        log_msg!(self.log, "event", "rds_sync={}", i32::from(flag != 0));
-    }
-
-    fn handle_program_service(&self, params: &[u8]) {
-        const PS_MIN_COUNT: usize = 1;
-        const PS_MAX_COUNT: usize = 12;
-        const PS_HEADER_LEN: usize = 8;
-        const PS_ENTRY_LEN: usize = 8;
-
-        if params.len() < PS_HEADER_LEN + PS_ENTRY_LEN {
-            return;
-        }
-
-        let ps_num = params[7] as usize;
-
-        if !(PS_MIN_COUNT..=PS_MAX_COUNT).contains(&ps_num) {
-            return;
-        }
-
-        let data_bytes = ps_num * PS_ENTRY_LEN;
-
-        if params.len() < PS_HEADER_LEN + data_bytes {
-            return;
-        }
-
-        // Repack HCI_EV_PROGRAM_SERVICE into the shared Qualcomm RDS text header:
-        // [0]=ps_num, [1]=PTY, [2]=PI MSB, [3]=PI LSB, [4]=0, [5..]=PS blocks.
-        let mut repacked = [0u8; parser::RDS_TEXT_HEADER_SIZE + PS_MAX_COUNT * PS_ENTRY_LEN];
-        repacked[0] = ps_num as u8;
-        repacked[1] = params[2];
-        repacked[2] = params[1];
-        repacked[3] = params[0];
-        repacked[4] = 0;
-        repacked[parser::RDS_TEXT_HEADER_SIZE..parser::RDS_TEXT_HEADER_SIZE + data_bytes]
-            .copy_from_slice(&params[PS_HEADER_LEN..PS_HEADER_LEN + data_bytes]);
-
-        let repacked_slice = &repacked[..parser::RDS_TEXT_HEADER_SIZE + data_bytes];
-        let Some(parsed) = parser::parse_rds_text_payload(
-            repacked_slice,
-            parser::RdsTextPayloadKind::ProgramService,
-            parser::MAX_OUTPUT_TEXT_LEN,
-        ) else {
-            return;
-        };
-
-        let tp = params[3] != 0;
-        let ta = params[4] != 0;
-        let ms = params[5] != 0;
-
-        let mut patch = RadioStatePatch::empty();
-        let log_flags = {
-            let mut s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-
-            let tp_changed = s.update_tp(tp, &mut patch);
-            let mut ta_changed = false;
-
-            if s.last_ta != Some(ta) {
-                s.last_ta = Some(ta);
-                patch.ta = Some(ta);
-                ta_changed = true;
-            }
-
-            let mut ms_changed = false;
-
-            if s.last_ms != Some(ms) {
-                s.last_ms = Some(ms);
-                patch.ms = Some(if ms { "music" } else { "speech" }.to_owned());
-                ms_changed = true;
-            }
-
-            tp_changed || ta_changed || ms_changed
-        };
-
-        if log_flags {
-            log_msg!(
-                self.log,
-                "rds",
-                "flags pi={:04x} TP={} TA={} MS={}",
-                parsed.pi,
-                i32::from(tp),
-                i32::from(ta),
-                i32::from(ms)
-            );
-        }
-
-        log_qcom_rds_text(self.log, "ps", repacked_slice, &parsed);
-        patch.ps = Some(parsed.text);
-        patch.pty = Some(parsed.pty as i32);
-        patch.pi = Some(format!("{:04X}", parsed.pi));
-        self.sink.send_radio_state_patch(&patch);
-    }
-
-    fn handle_radio_text(&self, params: &[u8]) {
-        const RT_MAX_CHARS: usize = 64;
-
-        if params.len() <= parser::RDS_TEXT_HEADER_SIZE {
-            return;
-        }
-
-        let max_src = (params.len() - parser::RDS_TEXT_HEADER_SIZE).min(RT_MAX_CHARS);
-        let text_bytes =
-            &params[parser::RDS_TEXT_HEADER_SIZE..parser::RDS_TEXT_HEADER_SIZE + max_src];
-        let text_len = text_bytes
-            .iter()
-            .position(|&b| b == 0x0D)
-            .unwrap_or(max_src);
-
-        if text_len == 0 {
-            return;
-        }
-
-        // Repack HCI_EV_RADIO_TEXT into the shared Qualcomm RDS text header:
-        // [0]=len, [1]=PTY, [2]=PI MSB, [3]=PI LSB, [4]=A/B flag, [5..]=RT chars.
-        let mut repacked = [0u8; parser::RDS_TEXT_HEADER_SIZE + RT_MAX_CHARS];
-        repacked[0] = text_len as u8;
-        repacked[1] = params[2];
-        repacked[2] = params[1];
-        repacked[3] = params[0];
-        repacked[4] = params[4];
-        repacked[parser::RDS_TEXT_HEADER_SIZE..parser::RDS_TEXT_HEADER_SIZE + text_len]
-            .copy_from_slice(&text_bytes[..text_len]);
-
-        let repacked_slice = &repacked[..parser::RDS_TEXT_HEADER_SIZE + text_len];
-        let Some(parsed) = parser::parse_rds_text_payload(
-            repacked_slice,
-            parser::RdsTextPayloadKind::RadioText,
-            parser::MAX_OUTPUT_TEXT_LEN,
-        )
-        .filter(|p| !p.text.is_empty()) else {
-            return;
-        };
-
-        let fields = {
-            let mut s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-
-            if s.rt_plus.set_text_payload(&parsed) {
-                s.last_rt_plus = None;
-            }
-
-            s.rt_plus.fields().clone()
-        };
-
-        log_qcom_rds_text(self.log, "rt", repacked_slice, &parsed);
-        let mut patch = RadioStatePatch::empty();
-        patch.rt = Some(parsed.text);
-        patch.apply_rt_plus_fields(&fields);
-        self.sink.send_radio_state_patch(&patch);
-    }
-
-    fn handle_ext_country_code(&self, params: &[u8]) {
-        const ECC_PAYLOAD_LEN: usize = 12;
-        const ECC_MIN_EVENT_LEN: usize = 9;
-
-        if params.len() < ECC_MIN_EVENT_LEN {
-            return;
-        }
-
-        let mut repacked = [0u8; ECC_PAYLOAD_LEN];
-        repacked[0] = ECC_PAYLOAD_LEN as u8;
-        repacked[1] = params[2];
-        repacked[2] = params[1];
-        repacked[3] = params[0];
-        repacked[4] = params[3];
-        let tail_len = (params.len() - 4).min(ECC_PAYLOAD_LEN - parser::RDS_TEXT_HEADER_SIZE);
-        repacked[parser::RDS_TEXT_HEADER_SIZE..parser::RDS_TEXT_HEADER_SIZE + tail_len]
-            .copy_from_slice(&params[4..4 + tail_len]);
-
-        let mut patch = RadioStatePatch::empty();
-        let country = {
-            let mut s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-
-            if s.last_ecc == Some(repacked) {
-                return;
-            }
-
-            s.last_ecc = Some(repacked);
-            s.update_tp((repacked[4] & 1) != 0, &mut patch);
-            parser::parse_rds_ecc_payload(&repacked)
-        };
-
-        if let Some(iso) = country {
-            patch.country = Some(iso.to_owned());
-        }
-
-        if patch.country.is_some() || patch.tp.is_some() {
-            self.sink.send_radio_state_patch(&patch);
-        }
-
-        let dump = format_hex_dump(&repacked, ECC_PAYLOAD_LEN);
-        log_msg!(
-            self.log,
-            "rds",
-            "ecc country={} data={dump}",
-            country.unwrap_or("-")
-        );
-    }
-
-    fn handle_rt_plus_tag(&self, params: &[u8]) {
-        const RT_PLUS_PAYLOAD_LEN: usize = 15;
-        // Controller HCI_EV_RADIO_TEXT_PLUS_TAG carries 13 bytes ([0..12]); the 15th
-        // byte in Qualcomm's legacy HAL buffer is trailing zero padding.
-        const RT_PLUS_MIN_EVENT_LEN: usize = 13;
-
-        if params.len() < RT_PLUS_MIN_EVENT_LEN {
-            return;
-        }
-
-        let mut repacked = [0u8; RT_PLUS_PAYLOAD_LEN];
-        repacked[0] = RT_PLUS_PAYLOAD_LEN as u8;
-        repacked[1] = params[2];
-        repacked[2] = params[1];
-        repacked[3] = params[0];
-        repacked[4] = params[3];
-        let tail_len = (params.len() - 4).min(RT_PLUS_PAYLOAD_LEN - parser::RDS_TEXT_HEADER_SIZE);
-        repacked[parser::RDS_TEXT_HEADER_SIZE..parser::RDS_TEXT_HEADER_SIZE + tail_len]
-            .copy_from_slice(&params[4..4 + tail_len]);
-
-        {
-            let mut s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-
-            if s.last_rt_plus == Some(repacked) {
-                return;
-            }
-
-            s.last_rt_plus = Some(repacked);
-        }
-
-        let Some(parsed) =
-            parser::parse_rds_rt_plus_payload(&repacked, parser::RdsRtPlusKind::Helium)
-        else {
-            return;
-        };
-
-        let mut patch = RadioStatePatch::empty();
-        let fields = {
-            let mut s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-
-            s.rt_plus.set_tags(&parsed, false);
-            s.update_tp((repacked[4] & 1) != 0, &mut patch);
-            s.rt_plus.fields().clone()
-        };
-
-        let dump = format_hex_dump(&repacked, RT_PLUS_PAYLOAD_LEN);
-        let pi = parser::rds_read_be16(&repacked, parser::RDS_TEXT_PI_OFFSET).unwrap_or(0);
-        log_msg!(
-            self.log,
-            "rds",
-            "rt+ pi={pi:04x} toggle={} running={} tags={} data={dump}",
-            i32::from(parsed.toggle),
-            i32::from(parsed.running),
-            parsed.tags.len()
-        );
-
-        patch.apply_rt_plus_fields(&fields);
-        self.sink.send_radio_state_patch(&patch);
-    }
-
-    fn handle_raw_rds(&self, params: &[u8]) {
-        if params.len() < 1 + protocol::HCI_RAW_RDS_GROUP_BYTES_WITH_STATUS {
-            return;
-        }
-
-        let available = (params.len() - 1) / protocol::HCI_RAW_RDS_GROUP_BYTES_WITH_STATUS;
-        let reported = params[0] as usize;
-        let num_groups = if reported == 0 || reported > available {
-            available
-        } else {
-            reported
-        };
-
-        let mut ct_out: Option<(u16, String)> = None;
-        let mut ptyn_out: Option<(u16, String)> = None;
-
-        {
-            let mut s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-
-            for i in 0..num_groups {
-                let offset = 1 + i * protocol::HCI_RAW_RDS_GROUP_BYTES_WITH_STATUS;
-                let group = &params[offset..offset + protocol::HCI_RAW_RDS_GROUP_BYTES_WITH_STATUS];
-
-                let all_valid = group[8..12].iter().all(|&status| {
-                    (status & protocol::HCI_RAW_RDS_BLOCK_STATUS_MASK)
-                        == protocol::HCI_RAW_RDS_BLOCK_STATUS_VALID
-                });
-
-                if !all_valid {
-                    continue;
-                }
-
-                let a = u16::from_le_bytes([group[0], group[1]]);
-                let b = u16::from_le_bytes([group[2], group[3]]);
-                let c = u16::from_le_bytes([group[4], group[5]]);
-                let d = u16::from_le_bytes([group[6], group[7]]);
-
-                if a == 0 {
-                    continue;
-                }
-
-                let group_type = ((b >> 12) & 0x0F) as u8;
-                let version_b = ((b >> 11) & 0x01) != 0;
-
-                if group_type == 4 && !version_b {
-                    let next_ct = parser::decode_rds_clock_time(b, c, d)
-                        .filter(|decoded| s.last_ct != *decoded);
-
-                    if let Some(decoded) = next_ct {
-                        s.last_ct = decoded.clone();
-                        ct_out = Some((a, decoded));
-                    }
-                } else if group_type == 10 && !version_b {
-                    let next_ptyn = s.ptyn_assembler.feed(b, c, d);
-
-                    if let Some(decoded) = next_ptyn {
-                        ptyn_out = Some((a, decoded));
-                    }
-                }
-            }
-        }
-
-        if ct_out.is_some() || ptyn_out.is_some() {
-            let mut patch = RadioStatePatch::empty();
-
-            if let Some((pi, ct)) = ct_out {
-                log_msg!(self.log, "rds", "ct pi={pi:04x} time={ct}");
-                patch.ct = Some(ct);
-            }
-
-            if let Some((pi, ptyn)) = ptyn_out {
-                log_msg!(self.log, "rds", "ptyn pi={pi:04x} text=`{ptyn}`");
-                patch.ptyn = Some(ptyn);
-            }
-
-            self.sink.send_radio_state_patch(&patch);
-        }
-    }
-
-    fn handle_af_list(&self, params: &[u8]) {
-        {
-            let s = self.state.lock().unwrap();
-
-            if !s.is_rds_event_active() {
-                return;
-            }
-        }
-
-        let Some(af) = parser::parse_rds_af_payload(params) else {
-            return;
-        };
-
-        let frequencies = format_frequency_list_khz(&af.frequencies_khz);
-        log_msg!(
-            self.log,
-            "af",
-            "result count={} frequencies_khz={frequencies}",
-            af.frequencies_khz.len()
-        );
-
-        let mut patch = RadioStatePatch::empty();
-        patch.af_khz = Some(af.frequencies_khz);
-        self.sink.send_radio_state_patch(&patch);
-    }
-
+    /// Completes a full-band scan (`search_done`) or pairs with `EV_TUNE_STATUS`
+    /// to emit `seek_done` (controller may deliver `SEARCH_COMPLETE` and `TUNE_STATUS` in either order).
     fn handle_search_complete(&self) {
         let mut scan_result: Option<Vec<i32>> = None;
         let mut emit_seek_done = false;
@@ -757,7 +357,7 @@ impl HciCore {
         }
 
         if let Some(stations) = scan_result {
-            self.set_scan_mute(false);
+            self.apply_mute(false);
             log_msg!(self.log, "search", "scan done count={}", stations.len());
             self.sink.send_search_done(&stations);
             return;

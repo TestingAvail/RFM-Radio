@@ -7,7 +7,7 @@ use fmbin::backend::factory::{
     classify_backend_kind, is_qualcomm_v4l2_driver_name, is_rtc6226_driver_name,
     is_samsung_s610_driver_name,
 };
-use fmbin::backend::v4l2_qcom::scan_state::{V4l2ScanState, V4l2ScanTerminal};
+use fmbin::backend::v4l2_qcom::state::{V4l2ScanState, V4l2ScanTerminal};
 use fmbin::backend::{Backend, BackendKind, BackendResult};
 use fmbin::protocol::command::{CommandHost, route_command};
 use fmbin::radio::config::{SignalThreshold, StartupConfig, StartupRegion};

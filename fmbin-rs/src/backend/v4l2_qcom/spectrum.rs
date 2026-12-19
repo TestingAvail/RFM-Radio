@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::backend::v4l2_qcom::{QcomCore, QcomVariant, types};
+use crate::backend::v4l2_qcom::protocol;
+use crate::backend::v4l2_qcom::state::{QcomCore, QcomVariant};
 use crate::log_msg;
 use crate::radio::config::StartupRegion;
 use crate::radio::region::get_region_profile;
@@ -13,7 +14,7 @@ use crate::radio::spectrum::{
 };
 
 impl QcomCore {
-    pub(crate) fn stop_spectrum_thread(&self) {
+    pub(super) fn stop_spectrum_thread(&self) {
         self.spectrum_cancel.store(true, Ordering::Release);
         self.spectrum_tune_cond.notify_all();
 
@@ -25,7 +26,7 @@ impl QcomCore {
     fn spectrum_tune_and_wait(&self, freq_khz: u32) -> bool {
         let seq_before = *self.spectrum_tune_seq.lock().unwrap();
 
-        if !self.receiver_set_tuned_frequency(freq_khz) {
+        if !self.apply_frequency_khz(freq_khz) {
             return false;
         }
 
@@ -41,10 +42,10 @@ impl QcomCore {
         true
     }
 
-    pub(crate) fn spectrum_worker(
+    pub(super) fn spectrum_worker(
         self: &Arc<Self>,
         saved_freq: u32,
-        saved_spacing: types::ChannelSpace,
+        saved_spacing: protocol::ChannelSpace,
         region: StartupRegion,
     ) {
         let profile = get_region_profile(region);
@@ -65,9 +66,9 @@ impl QcomCore {
             freqs.len()
         );
 
-        let muted = self.receiver_set_mute_mode(types::MuteMode::MuteBoth);
-        let spacing_changed = saved_spacing != types::ChannelSpace::Space50Khz
-            && self.receiver_set_spacing(types::ChannelSpace::Space50Khz);
+        let muted = self.apply_mute(true);
+        let spacing_changed = saved_spacing != protocol::ChannelSpace::Space50Khz
+            && self.apply_spacing(protocol::ChannelSpace::Space50Khz);
 
         let mut cancelled = false;
 
@@ -105,12 +106,12 @@ impl QcomCore {
                     break;
                 }
 
-                if let Some((rmssi, _)) = self.receiver_read_rmssi_raw() {
+                if let Some((rmssi, _)) = self.read_rmssi_raw() {
                     rmssi_samples.push(rmssi);
                 }
 
                 if read_sinr {
-                    if let Some(sinr) = self.receiver_get_sinr() {
+                    if let Some(sinr) = self.read_sinr() {
                         sinr_samples.push(sinr);
                     } else {
                         self.sinr_supported.store(false, Ordering::Release);
@@ -135,7 +136,7 @@ impl QcomCore {
 
         if self.enabled.load(Ordering::Acquire) {
             if spacing_changed {
-                let _ = self.receiver_set_spacing(saved_spacing);
+                let _ = self.apply_spacing(saved_spacing);
             }
 
             if saved_freq > 0 {
@@ -143,7 +144,7 @@ impl QcomCore {
             }
 
             if muted {
-                let _ = self.receiver_set_mute_mode(types::MuteMode::NoMute);
+                let _ = self.apply_mute(false);
             }
         }
 

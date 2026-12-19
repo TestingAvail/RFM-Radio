@@ -1,7 +1,7 @@
-use fmbin::backend::v4l2_exynos::controls::{
+use fmbin::backend::v4l2_exynos::protocol::{
     S610_RDS_BLK_A, S610_RDS_BLK_B, S610_RDS_BLK_C, S610_RDS_BLK_D,
 };
-use fmbin::backend::v4l2_exynos::rds_decoder::S610RdsDecoder;
+use fmbin::backend::v4l2_exynos::rds::S610RdsDecoder;
 use fmbin::log::Logger;
 use fmbin::rds::ebu_latin::convert_ebu_latin_to_utf8;
 use fmbin::rds::parser::{

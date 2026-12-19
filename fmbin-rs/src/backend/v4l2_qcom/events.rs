@@ -1,43 +1,23 @@
+//! V4L2 buffer transport (`VIDIOC_DQBUF` + RTC6226 FIFO `read()`) and async event loop for [`QcomCore`].
+
 use std::io;
 use std::sync::atomic::Ordering;
 
-use crate::backend::qcom_controls::{V4L2_CTRL_RDS_GROUP_MASK, log_qcom_rds_text};
+use crate::backend::qcom_controls::V4L2_CTRL_RDS_GROUP_MASK;
 use crate::backend::v4l2_base::freq_to_khz;
-use crate::backend::v4l2_qcom::scan_state::V4l2ScanTerminal;
-use crate::backend::v4l2_qcom::types::{self, FmTunerState, StereoMode};
-use crate::backend::v4l2_qcom::{QcomCore, QcomVariant};
+use crate::backend::v4l2_qcom::protocol::{self, FmTunerState, StereoMode};
+use crate::backend::v4l2_qcom::state::{QcomCore, QcomVariant, V4l2ScanTerminal};
 use crate::log_msg;
 use crate::protocol::state::RadioStatePatch;
-use crate::radio::rmssi::{format_frequency_list_khz, format_hex_dump};
+use crate::radio::rmssi::format_frequency_list_khz;
 use crate::rds::parser;
 use crate::sys::signal;
 use crate::sys::v4l2::{Rtc6226Fifo, V4L2_BUF_TYPE_PRIVATE, V4l2Tuner};
 
-const V4L2_BUFFER_SIZE: usize = 256;
-
-const TAVARUA_EVT_RADIO_READY: u8 = 0;
-const TAVARUA_EVT_TUNE_SUCC: u8 = 1;
-const TAVARUA_EVT_SEEK_COMPLETE: u8 = 2;
-const TAVARUA_EVT_SCAN_NEXT: u8 = 3;
-const TAVARUA_EVT_NEW_RAW_RDS: u8 = 4;
-const TAVARUA_EVT_NEW_RT_RDS: u8 = 5;
-const TAVARUA_EVT_NEW_PS_RDS: u8 = 6;
-const TAVARUA_EVT_ERROR: u8 = 7;
-const TAVARUA_EVT_BELOW_TH: u8 = 8;
-const TAVARUA_EVT_ABOVE_TH: u8 = 9;
-const TAVARUA_EVT_STEREO: u8 = 10;
-const TAVARUA_EVT_MONO: u8 = 11;
-const TAVARUA_EVT_RDS_AVAIL: u8 = 12;
-const TAVARUA_EVT_RDS_NOT_AVAIL: u8 = 13;
-const TAVARUA_EVT_NEW_SRCH_LIST: u8 = 14;
-const TAVARUA_EVT_NEW_AF_LIST: u8 = 15;
-const TAVARUA_EVT_RADIO_DISABLED: u8 = 18;
-const TAVARUA_EVT_NEW_ODA: u8 = 19;
-const TAVARUA_EVT_NEW_RT_PLUS: u8 = 20;
-const TAVARUA_EVT_NEW_ERT: u8 = 21;
-
 impl QcomCore {
-    pub(crate) fn read_buffer(&self, buf: &mut [u8], index: usize) -> io::Result<usize> {
+    /// Reads a private V4L2 buffer (`TAVARUA_BUF_*`) via `VIDIOC_DQBUF`, automatically falling
+    /// back to RTC6226's FIFO-indexed `read()` transport on `ENOTTY`.
+    pub(super) fn read_buffer(&self, buf: &mut [u8], index: usize) -> io::Result<usize> {
         match self.variant {
             QcomVariant::Iris => self.read_buffer_dqbuf(buf, index),
             QcomVariant::Rtc6226 => self.read_buffer_rtc6226(buf, index),
@@ -53,7 +33,7 @@ impl QcomCore {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
 
-        if index == types::TAVARUA_BUF_EVENTS && !self.thread_running.load(Ordering::Acquire) {
+        if index == protocol::TAVARUA_BUF_EVENTS && !self.thread_running.load(Ordering::Acquire) {
             return Err(io::Error::from_raw_os_error(libc::EINTR));
         }
 
@@ -95,7 +75,7 @@ impl QcomCore {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
 
-        if index == types::TAVARUA_BUF_EVENTS && !self.thread_running.load(Ordering::Acquire) {
+        if index == protocol::TAVARUA_BUF_EVENTS && !self.thread_running.load(Ordering::Acquire) {
             return Err(io::Error::from_raw_os_error(libc::EINTR));
         }
 
@@ -123,7 +103,7 @@ impl QcomCore {
             }
         }
 
-        let mut staging = [0u8; V4L2_BUFFER_SIZE];
+        let mut staging = [0u8; protocol::V4L2_BUFFER_SIZE];
 
         match self.v4l2.dev.read_rtc6226_fifo(fd, fifo, &mut staging) {
             Ok(0) => Ok(0),
@@ -188,179 +168,6 @@ impl QcomCore {
         self.sink.send_radio_state_patch(&patch);
     }
 
-    fn extract_program_service(&self) -> Option<(u16, u8, String)> {
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
-        let bytes = self.read_buffer(&mut buf, types::TAVARUA_BUF_PS_RDS).ok()?;
-
-        if bytes < parser::RDS_TEXT_HEADER_SIZE {
-            return None;
-        }
-
-        let parsed = parser::parse_rds_text_payload(
-            &buf[..bytes],
-            parser::RdsTextPayloadKind::ProgramService,
-            parser::MAX_OUTPUT_TEXT_LEN,
-        )?;
-        log_qcom_rds_text(self.log, "ps", &buf[..bytes], &parsed);
-        Some((parsed.pi, parsed.pty, parsed.text))
-    }
-
-    fn extract_radio_text(&self) -> Option<RadioStatePatch> {
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
-        let bytes = self.read_buffer(&mut buf, types::TAVARUA_BUF_RT_RDS).ok()?;
-
-        if bytes < parser::RDS_TEXT_HEADER_SIZE {
-            return None;
-        }
-
-        let parsed = parser::parse_rds_text_payload(
-            &buf[..bytes],
-            parser::RdsTextPayloadKind::RadioText,
-            parser::MAX_OUTPUT_TEXT_LEN,
-        )?;
-        log_qcom_rds_text(self.log, "rt", &buf[..bytes], &parsed);
-
-        let mut patch = RadioStatePatch::empty();
-        let mut rt_plus = self.rt_plus.lock().unwrap();
-        rt_plus.set_text_payload(&parsed);
-        patch.apply_rt_plus_fields(rt_plus.fields());
-        patch.rt = Some(parsed.text);
-        Some(patch)
-    }
-
-    fn extract_raw_rds(&self) {
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
-
-        let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_RAW_RDS) else {
-            log_msg!(self.log, "rds", "raw read failed");
-            return;
-        };
-
-        if bytes == 0 {
-            log_msg!(self.log, "rds", "raw read failed bytes=0");
-            return;
-        }
-
-        let dump = format_hex_dump(&buf[..bytes], 32);
-        log_msg!(
-            self.log,
-            "rds",
-            "raw len={bytes} data={dump}{}",
-            if bytes > 32 { " ..." } else { "" }
-        );
-
-        if let Some(country) = parser::parse_v4l2_raw_rds_ecc(&buf[..bytes]) {
-            log_msg!(self.log, "rds", "ecc country={country}");
-            let mut patch = RadioStatePatch::empty();
-            patch.country = Some(country.to_owned());
-            self.sink.send_radio_state_patch(&patch);
-        }
-    }
-
-    fn extract_rt_plus(&self) {
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
-
-        let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_RT_PLUS) else {
-            log_msg!(self.log, "rds", "rt+ read failed");
-            return;
-        };
-
-        if bytes <= 1 {
-            log_msg!(self.log, "rds", "rt+ read failed bytes={bytes}");
-            return;
-        }
-
-        let dump = format_hex_dump(&buf[..bytes], 32);
-        let payload_len = (buf[0] as usize).min(bytes);
-        let rt_ert_flag = buf[1];
-        log_msg!(
-            self.log,
-            "rds",
-            "rt+ len={payload_len} rt_ert={rt_ert_flag} data={dump}{}",
-            if bytes > 32 { " ..." } else { "" }
-        );
-
-        let parsed =
-            parser::parse_rds_rt_plus_payload(&buf[..payload_len], parser::RdsRtPlusKind::V4l2Qcom);
-
-        if let Some(parsed) = parsed {
-            let mut rt_plus = self.rt_plus.lock().unwrap();
-            let mut patch = RadioStatePatch::empty();
-
-            if parsed.ert {
-                log_msg!(
-                    self.log,
-                    "rds",
-                    "rt+ tags belong to eRT (unsupported), ignoring ordinary RT slicing"
-                );
-                rt_plus.clear_tags();
-            } else {
-                rt_plus.set_tags(&parsed, false);
-            }
-
-            patch.apply_rt_plus_fields(rt_plus.fields());
-            drop(rt_plus);
-            self.sink.send_radio_state_patch(&patch);
-        }
-    }
-
-    fn extract_ert(&self) {
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
-
-        let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_ERT) else {
-            log_msg!(self.log, "rds", "ert read failed");
-            return;
-        };
-
-        if bytes <= 3 {
-            log_msg!(self.log, "rds", "ert read failed bytes={bytes}");
-            return;
-        }
-
-        let dump = format_hex_dump(&buf[..bytes], 32);
-        let text_len = (buf[0] as usize).min(bytes - 3);
-        let text = String::from_utf8_lossy(&buf[3..3 + text_len]);
-        log_msg!(
-            self.log,
-            "rds",
-            "ert len={text_len} utf8={} formatting={} text=`{text}` data={dump}{}",
-            buf[1],
-            buf[2],
-            if bytes > 32 { " ..." } else { "" }
-        );
-    }
-
-    fn extract_rds_af_list(&self) -> Vec<i32> {
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
-
-        let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_AF_LIST) else {
-            return Vec::new();
-        };
-
-        if bytes < 7 {
-            return Vec::new();
-        }
-
-        let Some(af) = parser::parse_rds_af_payload(&buf[..bytes]) else {
-            log_msg!(
-                self.log,
-                "af",
-                "invalid list marker={} count={}",
-                buf[4],
-                buf[4]
-            );
-            return Vec::new();
-        };
-
-        log_msg!(
-            self.log,
-            "af",
-            "parsed {} frequencies",
-            af.frequencies_khz.len()
-        );
-        af.frequencies_khz
-    }
-
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
     /// kept as a hardware-tested parser in case search-list mode is re-enabled.
     fn extract_search_station_list(&self) -> Vec<u32> {
@@ -375,28 +182,29 @@ impl QcomCore {
             (freq_to_khz(tuner.rangelow), freq_to_khz(tuner.rangehigh))
         } else {
             (
-                types::DEFAULT_LOWER_FREQUENCY_KHZ,
-                types::DEFAULT_UPPER_FREQUENCY_KHZ,
+                protocol::DEFAULT_LOWER_FREQUENCY_KHZ,
+                protocol::DEFAULT_UPPER_FREQUENCY_KHZ,
             )
         };
 
-        let limits_invalid = !(65_000..=types::DEFAULT_UPPER_FREQUENCY_KHZ).contains(&lower_limit)
+        let limits_invalid = !(65_000..=protocol::DEFAULT_UPPER_FREQUENCY_KHZ)
+            .contains(&lower_limit)
             || upper_limit <= lower_limit
-            || upper_limit > types::DEFAULT_UPPER_FREQUENCY_KHZ;
+            || upper_limit > protocol::DEFAULT_UPPER_FREQUENCY_KHZ;
 
         if limits_invalid {
             log_msg!(
                 self.log,
                 "search",
                 "invalid limits {lower_limit}-{upper_limit}, fallback to {}-{}",
-                types::DEFAULT_LOWER_FREQUENCY_KHZ,
-                types::DEFAULT_UPPER_FREQUENCY_KHZ
+                protocol::DEFAULT_LOWER_FREQUENCY_KHZ,
+                protocol::DEFAULT_UPPER_FREQUENCY_KHZ
             );
-            lower_limit = types::DEFAULT_LOWER_FREQUENCY_KHZ;
-            upper_limit = types::DEFAULT_UPPER_FREQUENCY_KHZ;
+            lower_limit = protocol::DEFAULT_LOWER_FREQUENCY_KHZ;
+            upper_limit = protocol::DEFAULT_UPPER_FREQUENCY_KHZ;
         }
 
-        let Ok(bytes) = self.read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST) else {
+        let Ok(bytes) = self.read_buffer(&mut buf, protocol::TAVARUA_BUF_SEARCH_LIST) else {
             log_msg!(self.log, "search", "read station list failed");
             return Vec::new();
         };
@@ -431,16 +239,18 @@ impl QcomCore {
         valid
     }
 
-    pub(crate) fn event_thread_loop(&self) {
+    /// Background loop draining `TAVARUA_BUF_EVENTS` and dispatching tune, seek/scan,
+    /// stereo, RDS, and disable notifications.
+    pub(super) fn event_thread_loop(&self) {
         signal::install_event_interrupt_handler();
         signal::unblock_event_interrupt_signal();
         *self.event_thread_id.lock().unwrap() = Some(signal::current_thread_handle());
 
         log_msg!(self.log, "event", "interrupt thread started");
-        let mut buf = [0u8; V4L2_BUFFER_SIZE];
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
 
         while self.thread_running.load(Ordering::Acquire) {
-            let bytes = match self.read_buffer(&mut buf, types::TAVARUA_BUF_EVENTS) {
+            let bytes = match self.read_buffer(&mut buf, protocol::TAVARUA_BUF_EVENTS) {
                 Ok(n) => n,
                 Err(_) => {
                     self.scan_state.lock().unwrap().reset();
@@ -452,20 +262,20 @@ impl QcomCore {
 
             for &event_code in &buf[..bytes] {
                 if self.spectrum_active.load(Ordering::Acquire)
-                    && event_code != TAVARUA_EVT_RADIO_READY
-                    && event_code != TAVARUA_EVT_RADIO_DISABLED
-                    && event_code != TAVARUA_EVT_TUNE_SUCC
+                    && event_code != protocol::TAVARUA_EVT_RADIO_READY
+                    && event_code != protocol::TAVARUA_EVT_RADIO_DISABLED
+                    && event_code != protocol::TAVARUA_EVT_TUNE_SUCC
                 {
                     continue;
                 }
 
                 match event_code {
-                    TAVARUA_EVT_RADIO_READY => {
+                    protocol::TAVARUA_EVT_RADIO_READY => {
                         log_msg!(self.log, "event", "FM enabled");
                         self.storage.lock().unwrap().state = FmTunerState::Rx;
                         self.power_on_completed.store(true, Ordering::Release);
                     }
-                    TAVARUA_EVT_RADIO_DISABLED => {
+                    protocol::TAVARUA_EVT_RADIO_DISABLED => {
                         let ignore_premature = self.variant == QcomVariant::Rtc6226
                             && !self.power_on_completed.load(Ordering::Acquire);
 
@@ -492,14 +302,14 @@ impl QcomCore {
                         stop_loop = true;
                         break;
                     }
-                    TAVARUA_EVT_TUNE_SUCC => {
+                    protocol::TAVARUA_EVT_TUNE_SUCC => {
                         if self.spectrum_active.load(Ordering::Acquire) {
                             *self.spectrum_tune_seq.lock().unwrap() += 1;
                             self.spectrum_tune_cond.notify_all();
                             continue;
                         }
 
-                        let freq = self.receiver_get_tuned_frequency();
+                        let freq = self.read_frequency_khz();
                         let (seek_completed, in_scan) = {
                             let mut scan = self.scan_state.lock().unwrap();
                             let completed = scan.on_tune(freq as i32);
@@ -519,11 +329,11 @@ impl QcomCore {
                             self.sink.send_native_event("seek_done");
                         }
 
-                        if !self.command_search_busy() {
-                            let _ = self.command_publish_metrics();
+                        if !self.is_busy() {
+                            let _ = self.publish_metrics();
                         }
                     }
-                    TAVARUA_EVT_SEEK_COMPLETE => {
+                    protocol::TAVARUA_EVT_SEEK_COMPLETE => {
                         let terminal = self.scan_state.lock().unwrap().on_seek_complete();
 
                         match terminal {
@@ -551,8 +361,8 @@ impl QcomCore {
                             }
                         }
                     }
-                    TAVARUA_EVT_SCAN_NEXT => {
-                        let current_freq = self.receiver_get_tuned_frequency() as i32;
+                    protocol::TAVARUA_EVT_SCAN_NEXT => {
+                        let current_freq = self.read_frequency_khz() as i32;
                         let (collected, progress) = {
                             let mut scan = self.scan_state.lock().unwrap();
                             let before = scan.station_count();
@@ -570,18 +380,18 @@ impl QcomCore {
                             self.sink.send_search_progress(count);
                         }
                     }
-                    TAVARUA_EVT_NEW_RAW_RDS => {
+                    protocol::TAVARUA_EVT_NEW_RAW_RDS => {
                         log_msg!(self.log, "event", "raw_rds_available=1");
                         self.extract_raw_rds();
                     }
-                    TAVARUA_EVT_NEW_RT_RDS => {
+                    protocol::TAVARUA_EVT_NEW_RT_RDS => {
                         if let Some(patch) = self.extract_radio_text() {
                             self.sink.send_radio_state_patch(&patch);
                         } else {
                             log_msg!(self.log, "rds", "failed to extract RT");
                         }
                     }
-                    TAVARUA_EVT_NEW_PS_RDS => {
+                    protocol::TAVARUA_EVT_NEW_PS_RDS => {
                         if let Some((pi, pty, ps)) = self.extract_program_service() {
                             let mut patch = RadioStatePatch::empty();
                             patch.ps = Some(ps);
@@ -592,20 +402,20 @@ impl QcomCore {
                             log_msg!(self.log, "rds", "failed to extract PS");
                         }
                     }
-                    TAVARUA_EVT_ERROR => {
+                    protocol::TAVARUA_EVT_ERROR => {
                         log_msg!(self.log, "event", "driver error");
                         self.scan_state.lock().unwrap().reset();
                         self.unmute_after_scan();
                     }
-                    TAVARUA_EVT_BELOW_TH => {
+                    protocol::TAVARUA_EVT_BELOW_TH => {
                         log_msg!(self.log, "event", "signal below threshold");
                     }
-                    TAVARUA_EVT_ABOVE_TH => {
+                    protocol::TAVARUA_EVT_ABOVE_TH => {
                         log_msg!(self.log, "event", "signal above threshold");
                     }
-                    TAVARUA_EVT_STEREO => self.on_stereo_mode_event(true),
-                    TAVARUA_EVT_MONO => self.on_stereo_mode_event(false),
-                    TAVARUA_EVT_NEW_SRCH_LIST => {
+                    protocol::TAVARUA_EVT_STEREO => self.on_stereo_mode_event(true),
+                    protocol::TAVARUA_EVT_MONO => self.on_stereo_mode_event(false),
+                    protocol::TAVARUA_EVT_NEW_SRCH_LIST => {
                         log_msg!(self.log, "event", "search_list_available=1");
                         let list = self.extract_search_station_list();
                         let formatted = format_frequency_list_khz(&list);
@@ -616,7 +426,7 @@ impl QcomCore {
                             list.len()
                         );
                     }
-                    TAVARUA_EVT_NEW_AF_LIST => {
+                    protocol::TAVARUA_EVT_NEW_AF_LIST => {
                         let list = self.extract_rds_af_list();
                         let formatted = format_frequency_list_khz(&list);
                         log_msg!(
@@ -629,18 +439,22 @@ impl QcomCore {
                         patch.af_khz = Some(list);
                         self.sink.send_radio_state_patch(&patch);
                     }
-                    TAVARUA_EVT_RDS_AVAIL => log_msg!(self.log, "event", "rds_sync=1"),
-                    TAVARUA_EVT_RDS_NOT_AVAIL => log_msg!(self.log, "event", "rds_sync=0"),
-                    TAVARUA_EVT_NEW_ODA => {
-                        log_msg!(self.log, "event", "oda_available=1");
-                        self.v4l2
-                            .set_ctrl(V4L2_CTRL_RDS_GROUP_MASK, types::V4L2_QCOM_RDS_1A_GROUP_MASK);
+                    protocol::TAVARUA_EVT_RDS_AVAIL => log_msg!(self.log, "event", "rds_sync=1"),
+                    protocol::TAVARUA_EVT_RDS_NOT_AVAIL => {
+                        log_msg!(self.log, "event", "rds_sync=0")
                     }
-                    TAVARUA_EVT_NEW_RT_PLUS => {
+                    protocol::TAVARUA_EVT_NEW_ODA => {
+                        log_msg!(self.log, "event", "oda_available=1");
+                        self.v4l2.set_ctrl(
+                            V4L2_CTRL_RDS_GROUP_MASK,
+                            protocol::V4L2_QCOM_RDS_1A_GROUP_MASK,
+                        );
+                    }
+                    protocol::TAVARUA_EVT_NEW_RT_PLUS => {
                         log_msg!(self.log, "event", "rt_plus_available=1");
                         self.extract_rt_plus();
                     }
-                    TAVARUA_EVT_NEW_ERT => {
+                    protocol::TAVARUA_EVT_NEW_ERT => {
                         log_msg!(self.log, "event", "ert_available=1");
                         self.extract_ert();
                     }

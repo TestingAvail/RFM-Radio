@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use crate::backend::hci_qcom::{CMD_TIMEOUT_MS, HciCore, protocol};
+use crate::backend::hci_qcom::protocol;
+use crate::backend::hci_qcom::state::{CMD_TIMEOUT_MS, HciCore};
 use crate::log_msg;
 use crate::radio::rmssi::decode_rmssi;
 use crate::radio::spectrum::{
@@ -13,7 +14,7 @@ use crate::radio::spectrum::{
 };
 
 impl HciCore {
-    pub(crate) fn stop_spectrum_thread(&self) {
+    pub(super) fn stop_spectrum_thread(&self) {
         {
             let mut s = self.state.lock().unwrap();
             s.spectrum_cancel = true;
@@ -74,7 +75,7 @@ impl HciCore {
         (ok, rssi, sinr)
     }
 
-    pub(crate) fn spectrum_worker(
+    pub(super) fn spectrum_worker(
         self: &Arc<Self>,
         saved_freq_khz: u32,
         saved_spacing_khz: i32,
@@ -92,7 +93,7 @@ impl HciCore {
             freqs.len()
         );
 
-        self.set_scan_mute(true);
+        self.apply_mute(true);
 
         let spacing_changed = if saved_spacing_khz != 50 {
             {
@@ -207,7 +208,7 @@ impl HciCore {
                 let _ = self.spectrum_tune_and_wait(saved_freq_khz as i32);
             }
 
-            self.set_scan_mute(false);
+            self.apply_mute(false);
         }
 
         {

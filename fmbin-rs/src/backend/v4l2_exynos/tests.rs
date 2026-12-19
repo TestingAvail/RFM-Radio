@@ -1,9 +1,12 @@
 use super::*;
-use crate::protocol::state::{EventSink, RecordingEventSink};
+use crate::protocol::state::{EventSink, RadioStatePatch, RecordingEventSink};
 use crate::sys::v4l2::V4l2Capability;
 use std::collections::VecDeque;
 use std::io;
-use std::sync::atomic::{AtomicI32, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize};
+use std::sync::{Condvar, Mutex};
+use std::thread;
+use std::time::Duration;
 
 type TestGate = Arc<(Mutex<(bool, bool)>, Condvar)>;
 
@@ -66,8 +69,8 @@ impl V4l2Device for FakeS610Device {
 
     fn get_ctrl(&self, _fd: i32, id: u32) -> io::Result<i32> {
         match id {
-            controls::S610_CID_RSSI_CURR => Ok(self.rssi_raw.load(Ordering::SeqCst)),
-            controls::S610_CID_SNR_CURR => Ok(self.snr_raw.load(Ordering::SeqCst)),
+            protocol::S610_CID_RSSI_CURR => Ok(self.rssi_raw.load(Ordering::SeqCst)),
+            protocol::S610_CID_SNR_CURR => Ok(self.snr_raw.load(Ordering::SeqCst)),
             _ => Ok(0),
         }
     }
@@ -92,12 +95,12 @@ impl V4l2Device for FakeS610Device {
             return Err(io::Error::from_raw_os_error(libc::EIO));
         }
 
-        freq.frequency = self.freq_khz.load(Ordering::SeqCst) * controls::S610_FREQ_MULTIPLIER;
+        freq.frequency = self.freq_khz.load(Ordering::SeqCst) * protocol::S610_FREQ_MULTIPLIER;
         Ok(())
     }
 
     fn set_frequency(&self, _fd: i32, freq: &v4l2::V4l2Frequency) -> io::Result<()> {
-        let khz = freq.frequency / controls::S610_FREQ_MULTIPLIER;
+        let khz = freq.frequency / protocol::S610_FREQ_MULTIPLIER;
         self.freq_writes.lock().unwrap().push(khz);
         self.freq_khz.store(khz, Ordering::SeqCst);
         Ok(())
@@ -199,8 +202,8 @@ fn enables_clamps_metrics_and_handles_volume_and_signal_threshold() {
     backend.enable(&cfg).unwrap();
 
     let ctrls = dev.ctrls.lock().unwrap().clone();
-    assert!(ctrls.contains(&(controls::S610_CID_RDS_ON, controls::S610_RDS_ENABLE_RAW)));
-    assert!(ctrls.contains(&(controls::S610_CID_AUDIO_MUTE, controls::S610_MUTE_OFF)));
+    assert!(ctrls.contains(&(protocol::S610_CID_RDS_ON, protocol::S610_RDS_ENABLE_RAW)));
+    assert!(ctrls.contains(&(protocol::S610_CID_AUDIO_MUTE, protocol::S610_MUTE_OFF)));
 
     let lines = sink.take_lines();
     let has_metrics = lines
@@ -215,14 +218,14 @@ fn enables_clamps_metrics_and_handles_volume_and_signal_threshold() {
     backend.set_signal_threshold(SignalThreshold::Weak).unwrap();
     assert_eq!(
         dev.ctrls.lock().unwrap().last(),
-        Some(&(controls::S610_CID_RSSI_TH, 156))
+        Some(&(protocol::S610_CID_RSSI_TH, 156))
     );
 
     // Volume clamps to 0..=15.
     backend.set_volume(99).unwrap();
     assert_eq!(
         dev.ctrls.lock().unwrap().last(),
-        Some(&(controls::S610_CID_AUDIO_VOLUME, 15))
+        Some(&(protocol::S610_CID_AUDIO_VOLUME, 15))
     );
 
     // Japan region clamps frequency to S610 upper edge 90000 kHz.
@@ -708,12 +711,12 @@ fn spectrum_sweeps_at_50khz_and_restores_spacing_and_frequency() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(id, _)| *id == controls::S610_CID_CH_SPACING)
+        .filter(|(id, _)| *id == protocol::S610_CID_CH_SPACING)
         .map(|(_, v)| *v)
         .collect();
     assert_eq!(
         spacing_writes.last().copied(),
-        Some(controls::S610_SPACING_100_KHZ)
+        Some(protocol::S610_SPACING_100_KHZ)
     );
 
     backend.shutdown();

@@ -41,9 +41,9 @@ Release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`,
 | `src/backend/factory.rs` | Runtime backend detection (`detect_backend_kind`, `classify_backend_kind`) and instantiation |
 | `src/backend/qcom_controls.rs` | Shared Qualcomm Tavarua/Iris private V4L2 CIDs (`0x0800_0000+`) and RDS text logger |
 | `src/backend/v4l2_base.rs` | `V4l2Handle` (atomic `fd_radio`, `set_ctrl`/`get_ctrl`) and 62.5 Hz ↔ kHz helpers |
-| `src/backend/v4l2_qcom/` | Qualcomm V4L2 (`QcomVariant::Iris`) and Richwave RTC6226 (`QcomVariant::Rtc6226`): `mod.rs`, `types.rs`, `events.rs`, `scan_state.rs`, `spectrum.rs`, `tests.rs` |
-| `src/backend/v4l2_exynos/` | Samsung Exynos S610 (`s610-radio`): `mod.rs`, `controls.rs`, `rds_decoder.rs` (3-byte block assembler → `RdsGroupDecoder`), `spectrum.rs`, `tests.rs` |
-| `src/backend/hci_qcom/` | Qualcomm direct FM HCI (`libfm-hci.so`): `mod.rs`, `protocol.rs`, `ffi.rs`, `events.rs`, `spectrum.rs`, `tests.rs` |
+| `src/backend/v4l2_qcom/` | Qualcomm V4L2 (`QcomVariant::Iris`) and Richwave RTC6226 (`QcomVariant::Rtc6226`): `mod.rs`, `protocol.rs`, `state.rs` (`QcomCore`, `V4l2ScanState`), `tuner.rs`, `rds.rs`, `events.rs`, `bootstrap.rs`, `spectrum.rs`, `tests.rs` |
+| `src/backend/v4l2_exynos/` | Samsung Exynos S610 (`s610-radio`): `mod.rs`, `protocol.rs`, `state.rs` (`ExynosCore`, `VolumeState`), `tuner.rs`, `rds.rs` (`S610RdsDecoder` + RDS thread), `search.rs`, `spectrum.rs`, `tests.rs` |
+| `src/backend/hci_qcom/` | Qualcomm direct FM HCI (`libfm-hci.so`): `mod.rs`, `protocol.rs`, `state.rs` (`HciCore`, `HciState`), `tuner.rs`, `rds.rs`, `events.rs`, `ffi.rs`, `spectrum.rs`, `tests.rs` |
 | `tests/` | External integration tests (`core_and_protocol.rs`, `protocol_and_router.rs`, `rds_and_rt_plus.rs`) |
 
 ## `unsafe` Boundary
@@ -62,8 +62,9 @@ All parsers, state machines, and backend logic outside those files are 100% safe
 
 - Keep tests in separate files (`tests.rs` inside backend modules or `tests/*.rs`), never inline at the bottom of production source files.
 - Keep mirrored kernel/NDK ABI definitions clearly separated in `src/sys/v4l2_abi.rs` with comments stating the source header and layout assertions.
-- Keep full vendor control tables and enum variants (e.g., `qcom_controls.rs`, `v4l2_exynos/controls.rs`, `v4l2_qcom/types.rs`) even when some opcodes are not currently sent — they serve as the driver reference.
-- Prefer module-qualified imports (`parser::...`, `qcom_controls::...`, `controls::...`, `v4l2::...`) over long multi-line `use { ... }` lists.
+- Keep full vendor control tables and enum variants (e.g., `qcom_controls.rs`, `v4l2_exynos/protocol.rs`, `v4l2_qcom/protocol.rs`, `hci_qcom/protocol.rs`) even when some opcodes are not currently sent — they serve as the driver reference.
+- Prefer module-qualified imports (`parser::...`, `qcom_controls::...`, `protocol::...`, `v4l2::...`) over long multi-line `use { ... }` lists.
+- All three backends share a uniform module layout (`mod.rs` public `Backend` facade, `protocol.rs` driver constants/structs, `state.rs` `*Core` + state machines, `tuner.rs` low-level hardware I/O, `rds.rs` RDS setup/decoding, `spectrum.rs` 50 kHz sweep worker, `events.rs` where an async event loop exists, plus one chip-specific module: `bootstrap.rs` / `search.rs` / `ffi.rs`) and consistent internal `*Core` method naming (`open_device`, `apply_*`, `read_*`, `publish_*`, `is_busy`, `start_*_thread` / `stop_*_thread`).
 - Format all Rust code with `cargo fmt` (`cargo fmt --check` is enforced in CI).
 - Avoid deeply nested multi-line `if` conditions; extract intermediate `let` bindings for readability.
 - Write doc comments (`///` for items, `//!` for modules) explaining hardware invariants, byte layouts, and driver quirks.
@@ -129,7 +130,7 @@ Events:
 ## Vendor & Driver Invariants (do not reorder without device evidence)
 
 - **Qualcomm V4L2 (`v4l2_qcom`, Iris & RTC6226)**:
-  - Enable order: prepare (`emphasis` → `spacing` → `antenna`) → RDS setup (`RDS_ON` before band!) → `receiver_set_band()` → `stereo` → `auto_af` → `soft_mute` → `set_frequency` → unmute (`NoMute`) last. The driver rejects `RDS_ON` if band is configured first.
+  - Enable order: prepare (`emphasis` → `spacing` → `antenna`) → RDS setup (`RDS_ON` before band!) → `apply_band()` → `stereo` → `auto_af` → `soft_mute` → `set_frequency` → unmute (`NoMute`) last. The driver rejects `RDS_ON` if band is configured first.
   - Bootstrap supports `Direct` (both `init.svc.fm_dl` and `fm_qsoc_patches` absent) and `FirmwareThenDirect` (pre-clears `hw.fm.init=0`, starts `fm_dl`, loads `/system/lib/modules/radio-iris-transport.ko` if present, falls back to direct mode if `hw.fm.init` times out or `fm_qsoc_patches` fails). Keep legacy SMD/Rome/module paths for `minSdk = 21` devices.
   - `V4l2ScanState` (`SeekStarting` + `tune_pending` + `seek_tune_seen`) closes two real cross-thread races between `VIDIOC_S_HW_FREQ_SEEK` on the command thread and `event_thread_loop()` consuming `EVT_SEEK_COMPLETE` + `EVT_TUNE_SUCC`. Do not simplify away `SeekStarting`.
   - `fd_radio` is atomic (`V4l2Handle::close_device()` uses atomic swap); `stop_event_thread()` interrupts blocking `VIDIOC_DQBUF` via non-`SA_RESTART` `SIGUSR1` (`pthread_kill`) and waits within a bound before joining.
@@ -145,7 +146,7 @@ Events:
   - Shutdown waits up to 2 s for `HCI_OP_DISABLE_RECV` completion, calls `fm_hci_close` and waits up to 500 ms for `fm_hci_close_done`, and `main()` then calls `signal::exit_immediately()` (`_exit`) to bypass `libfm-hci.so`'s global `fm_hci_t` destructor crash (`SIGABRT` on joinable RX `std::thread`).
 - **Samsung Exynos S610 (`v4l2_exynos`, `s610-radio`)**:
   - `v4l2_frequency.frequency` uses `kHz * 16000` (`FAC_VALUE`); `V4L2_CID_AUDIO_MUTE` is inverted (`0 = mute`, `1 = unmute`); Japan band is `76000..90000` kHz.
-  - `VIDIOC_S_HW_FREQ_SEEK` returns `-EAGAIN` if `O_NONBLOCK` is set (`perform_hw_seek` fails fast on `fcntl` errors and restores `O_NONBLOCK` afterwards), writes `S610_CID_SEEK_MODE = 4` before each seek, and runs on a worker thread cancellable via `S610_CID_SEEK_CANCEL`. `stop_search_thread()` uses a bounded timeout (2 s) and prevents closing `fd` or spawning overlapping workers if a kernel ioctl hangs.
+  - `VIDIOC_S_HW_FREQ_SEEK` returns `-EAGAIN` if `O_NONBLOCK` is set (`start_hw_seek` fails fast on `fcntl` errors and restores `O_NONBLOCK` afterwards), writes `S610_CID_SEEK_MODE = 4` before each seek, and runs on a worker thread cancellable via `S610_CID_SEEK_CANCEL`. `stop_search_thread()` uses a bounded timeout (2 s) and prevents closing `fd` or spawning overlapping workers if a kernel ioctl hangs.
   - Bounded non-wrapping upward scan returns `EINVAL` at the band limit (confirm `VIDIOC_G_FREQUENCY == upper_khz` before emitting `search_done`, else emit `search_failed`), treats `ENODATA`/`ERANGE` as clean V4L2 end-of-band, and fails (`search_failed`) on persistent `EAGAIN` after bounded retries so favorites are never overwritten with a partial list.
   - `S610_CID_RDS_ON = 1` (raw 3-byte blocks; do NOT use `5` which enables the in-kernel parser); `drain_rds_fifo()` polls before reading because `s610_radio_fops_read` blocks when `is_rds_new == 0`; `rds_generation` discards stale FIFO batches after retune; `rds_decoder` lock is held across `send_radio_state_patch()` in both `rds_worker` and `reset_rds_state()` so stale metadata can never be published after a station reset; `S610RdsDecoder` drops blocks with `errors != 0` and requires 2 consecutive hits for PI/PTY/PS/country.
   - `V4L2_CID_AUDIO_VOLUME` (`0..15`) attenuates upstream of PCM capture; `VolumeState { desired, applied }` avoids blocking `set_volume` during active seek/scan and syncs on completion.
@@ -171,7 +172,7 @@ auto-installs `armv7-linux-androideabi`, `aarch64-linux-android`, `clippy`, and
 `rustfmt`), plus Android NDK `29.0.14033849`.
 
 ```sh
-# Host unit + integration tests (45 tests, no device needed)
+# Host unit + integration tests (53 tests, no device needed)
 (cd fmbin-rs && cargo test --locked)
 
 # Lint and formatting checks (zero warnings)

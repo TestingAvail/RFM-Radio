@@ -1,5 +1,6 @@
 use super::*;
 use crate::protocol::state::RecordingEventSink;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 

@@ -1,11 +1,16 @@
 use super::*;
+use crate::backend::v4l2_base::{freq_to_khz, khz_to_freq};
 use crate::protocol::state::RecordingEventSink;
-use crate::sys::v4l2::{V4l2Capability, V4l2Device};
+use crate::sys::signal::ThreadHandle;
+use crate::sys::v4l2::{self, V4l2Capability, V4l2Device};
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::time::Duration;
 
 struct FakeQcomSysOps {
-    mode: types::V4l2BootstrapMode,
+    mode: protocol::V4l2BootstrapMode,
     props: Mutex<HashMap<String, String>>,
     shell_rc: AtomicI32,
     shell_cmds: Mutex<Vec<String>>,
@@ -15,7 +20,7 @@ struct FakeQcomSysOps {
 impl FakeQcomSysOps {
     fn direct(dev: Arc<FakeV4l2>) -> Arc<Self> {
         Arc::new(Self {
-            mode: types::V4l2BootstrapMode::Direct,
+            mode: protocol::V4l2BootstrapMode::Direct,
             props: Mutex::new(HashMap::new()),
             shell_rc: AtomicI32::new(0),
             shell_cmds: Mutex::new(Vec::new()),
@@ -27,7 +32,7 @@ impl FakeQcomSysOps {
         let mut props = HashMap::new();
         props.insert("hw.fm.init".into(), hw_fm_init.into());
         Arc::new(Self {
-            mode: types::V4l2BootstrapMode::FirmwareThenDirect,
+            mode: protocol::V4l2BootstrapMode::FirmwareThenDirect,
             props: Mutex::new(props),
             shell_rc: AtomicI32::new(shell_rc),
             shell_cmds: Mutex::new(Vec::new()),
@@ -70,7 +75,7 @@ impl QcomSysOps for FakeQcomSysOps {
         self.shell_rc.load(Ordering::SeqCst)
     }
 
-    fn select_bootstrap_mode(&self) -> types::V4l2BootstrapMode {
+    fn select_bootstrap_mode(&self) -> protocol::V4l2BootstrapMode {
         self.mode
     }
 
@@ -275,15 +280,15 @@ impl V4l2Device for FakeV4l2 {
 fn classifies_bootstrap_modes() {
     assert_eq!(
         classify_v4l2_bootstrap_mode("", false),
-        types::V4l2BootstrapMode::Direct
+        protocol::V4l2BootstrapMode::Direct
     );
     assert_eq!(
         classify_v4l2_bootstrap_mode("stopped", false),
-        types::V4l2BootstrapMode::FirmwareThenDirect
+        protocol::V4l2BootstrapMode::FirmwareThenDirect
     );
     assert_eq!(
         classify_v4l2_bootstrap_mode("", true),
-        types::V4l2BootstrapMode::FirmwareThenDirect
+        protocol::V4l2BootstrapMode::FirmwareThenDirect
     );
 }
 
@@ -432,7 +437,7 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
     assert_eq!(v4l2::Rtc6226Fifo::from_index(257), None);
     assert_eq!(v4l2::Rtc6226Fifo::from_index(usize::MAX), None);
     assert_eq!(
-        v4l2::Rtc6226Fifo::from_index(types::TAVARUA_BUF_EVENTS),
+        v4l2::Rtc6226Fifo::from_index(protocol::TAVARUA_BUF_EVENTS),
         Some(v4l2::Rtc6226Fifo::Events)
     );
 
@@ -449,7 +454,7 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
     let mut buf = [0u8; 64];
     let err_zero = backend
         .core
-        .read_buffer(&mut buf, types::TAVARUA_BUF_SEARCH_LIST)
+        .read_buffer(&mut buf, protocol::TAVARUA_BUF_SEARCH_LIST)
         .unwrap_err();
     assert_eq!(err_zero.raw_os_error(), Some(libc::EOPNOTSUPP));
 
@@ -484,7 +489,10 @@ fn search_starts_from_region_upper_edge_with_wrap_around() {
     backend.search().unwrap();
     assert_eq!(*dev.freq_writes_khz.lock().unwrap(), vec![108_000]);
     let ctrls = dev.ctrls_written.lock().unwrap().clone();
-    assert!(ctrls.contains(&(v4l2::V4L2_CID_AUDIO_MUTE, types::MuteMode::MuteBoth as i32)));
+    assert!(ctrls.contains(&(
+        v4l2::V4L2_CID_AUDIO_MUTE,
+        protocol::MuteMode::MuteBoth as i32
+    )));
     assert!(ctrls.contains(&(qcom_controls::V4L2_CTRL_SCAN_DWELL, 0)));
     let seeks = dev.seeks.lock().unwrap();
     assert_eq!(seeks.len(), 1);
@@ -506,7 +514,7 @@ fn search_starts_from_region_upper_edge_with_wrap_around() {
         dev.ctrls_written
             .lock()
             .unwrap()
-            .contains(&(v4l2::V4L2_CID_AUDIO_MUTE, types::MuteMode::NoMute as i32))
+            .contains(&(v4l2::V4L2_CID_AUDIO_MUTE, protocol::MuteMode::NoMute as i32))
     );
 
     // Switch to Japan region (upper edge 95000 kHz) and verify dwell=0 -> dwell=1 fallback.
@@ -583,7 +591,7 @@ fn spectrum_sweeps_50khz_and_restores_spacing_and_mute() {
     let ctrls = dev.ctrls_written.lock().unwrap().clone();
     assert!(ctrls.contains(&(
         qcom_controls::V4L2_CTRL_CHANNEL_SPACING,
-        types::ChannelSpace::Space50Khz as i32
+        protocol::ChannelSpace::Space50Khz as i32
     )));
     assert_eq!(
         ctrls
@@ -591,7 +599,7 @@ fn spectrum_sweeps_50khz_and_restores_spacing_and_mute() {
             .rev()
             .find(|(id, _)| *id == qcom_controls::V4L2_CTRL_CHANNEL_SPACING)
             .map(|(_, v)| *v),
-        Some(types::ChannelSpace::Space100Khz as i32)
+        Some(protocol::ChannelSpace::Space100Khz as i32)
     );
     assert_eq!(
         ctrls
@@ -599,7 +607,7 @@ fn spectrum_sweeps_50khz_and_restores_spacing_and_mute() {
             .rev()
             .find(|(id, _)| *id == v4l2::V4L2_CID_AUDIO_MUTE)
             .map(|(_, v)| *v),
-        Some(types::MuteMode::NoMute as i32)
+        Some(protocol::MuteMode::NoMute as i32)
     );
 
     backend.shutdown();

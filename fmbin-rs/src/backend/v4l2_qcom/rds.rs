@@ -1,0 +1,275 @@
+//! RDS setup controls and V4L2 buffer extraction (PS, RT, AF, raw ECC, RT+, eRT) for [`QcomCore`].
+
+use crate::backend::qcom_controls::{self, log_qcom_rds_text};
+use crate::backend::v4l2_qcom::protocol;
+use crate::backend::v4l2_qcom::state::QcomCore;
+use crate::log_msg;
+use crate::protocol::state::RadioStatePatch;
+use crate::radio::rmssi::format_hex_dump;
+use crate::rds::parser;
+
+impl QcomCore {
+    pub(super) fn apply_rds_state(&self, enable: bool) -> bool {
+        self.v4l2
+            .set_ctrl(qcom_controls::V4L2_CTRL_RDS_ON, i32::from(enable))
+    }
+
+    pub(super) fn apply_rds_system(&self, system: protocol::RdsSystem) -> bool {
+        self.v4l2
+            .set_ctrl(qcom_controls::V4L2_CTRL_RDS_STANDARD, system as i32)
+    }
+
+    /// Enables RDS and configures group processing, raw 3A/1A group mask, buffer count, and PS_ALL.
+    /// Must be called *before* `apply_band()` during enable (driver rejects `RDS_ON` after band setup).
+    pub(super) fn apply_rds_config(&self, system: protocol::RdsSystem) -> bool {
+        let state_ok = self.apply_rds_state(system != protocol::RdsSystem::None);
+        let sys_ok = state_ok && self.apply_rds_system(system);
+
+        if !sys_ok {
+            log_msg!(self.log, "rds", "failed to setup RDS state or system");
+            return false;
+        }
+
+        log_msg!(self.log, "rds", "system={}", system as i32);
+
+        if system != protocol::RdsSystem::None {
+            // Set RT/PS/AF in both shifted (bits 3..5) and unshifted (bits 0..2)
+            // positions: newer radio-iris kernels (e.g. Redmi 4A 4.9) check bits 0..2
+            // while older drivers check bits 3..5.
+            let group_proc = self
+                .v4l2
+                .get_ctrl(qcom_controls::V4L2_CTRL_RDS_GROUP_PROC)
+                .unwrap_or(0);
+            let mut rds_group_mask = group_proc as u8;
+            rds_group_mask &= protocol::RDS_GROUP_PROC_PRESERVE_MASK;
+            rds_group_mask |= (protocol::RDS_GROUP_PROC_OPTIONS_MASK
+                << protocol::RDS_GROUP_PROC_OPTIONS_SHIFT)
+                | protocol::RDS_GROUP_PROC_OPTIONS_MASK;
+
+            log_msg!(self.log, "rds", "set group options=0x{rds_group_mask:x}");
+            let proc_ok = self.v4l2.set_ctrl(
+                qcom_controls::V4L2_CTRL_RDS_GROUP_PROC,
+                rds_group_mask as i32,
+            );
+
+            if !proc_ok {
+                log_msg!(self.log, "rds", "failed to change RDS group options");
+                return false;
+            }
+
+            log_msg!(
+                self.log,
+                "rds",
+                "set raw group mask=0x{:x}",
+                protocol::V4L2_QCOM_RDS_RAW_GROUP_MASK
+            );
+            let mask_ok = self.v4l2.set_ctrl(
+                qcom_controls::V4L2_CTRL_RDS_GROUP_MASK,
+                protocol::V4L2_QCOM_RDS_RAW_GROUP_MASK,
+            );
+
+            if !mask_ok {
+                log_msg!(self.log, "rds", "failed to change raw RDS group mask");
+                return false;
+            }
+
+            log_msg!(self.log, "rds", "set raw data buffer=1");
+
+            if !self
+                .v4l2
+                .set_ctrl(qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER, 1)
+            {
+                log_msg!(self.log, "rds", "failed to change raw RDS data buffer");
+                return false;
+            }
+
+            let ps_all = (protocol::V4L2_QCOM_RDS_MASK & protocol::RDS_OPTION_PS_ALL_BIT)
+                >> protocol::RDS_OPTION_PS_ALL_SHIFT;
+            log_msg!(self.log, "rds", "set ps all=0x{ps_all:x}");
+
+            if !self.v4l2.set_ctrl(qcom_controls::V4L2_CTRL_PS_ALL, ps_all) {
+                log_msg!(self.log, "rds", "failed to change ps all");
+                return false;
+            }
+        }
+
+        true
+    }
+
+    pub(super) fn extract_program_service(&self) -> Option<(u16, u8, String)> {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
+        let bytes = self
+            .read_buffer(&mut buf, protocol::TAVARUA_BUF_PS_RDS)
+            .ok()?;
+
+        if bytes < parser::RDS_TEXT_HEADER_SIZE {
+            return None;
+        }
+
+        let parsed = parser::parse_rds_text_payload(
+            &buf[..bytes],
+            parser::RdsTextPayloadKind::ProgramService,
+            parser::MAX_OUTPUT_TEXT_LEN,
+        )?;
+        log_qcom_rds_text(self.log, "ps", &buf[..bytes], &parsed);
+        Some((parsed.pi, parsed.pty, parsed.text))
+    }
+
+    pub(super) fn extract_radio_text(&self) -> Option<RadioStatePatch> {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
+        let bytes = self
+            .read_buffer(&mut buf, protocol::TAVARUA_BUF_RT_RDS)
+            .ok()?;
+
+        if bytes < parser::RDS_TEXT_HEADER_SIZE {
+            return None;
+        }
+
+        let parsed = parser::parse_rds_text_payload(
+            &buf[..bytes],
+            parser::RdsTextPayloadKind::RadioText,
+            parser::MAX_OUTPUT_TEXT_LEN,
+        )?;
+        log_qcom_rds_text(self.log, "rt", &buf[..bytes], &parsed);
+
+        let mut patch = RadioStatePatch::empty();
+        let mut rt_plus = self.rt_plus.lock().unwrap();
+        rt_plus.set_text_payload(&parsed);
+        patch.apply_rt_plus_fields(rt_plus.fields());
+        patch.rt = Some(parsed.text);
+        Some(patch)
+    }
+
+    pub(super) fn extract_raw_rds(&self) {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
+
+        let Ok(bytes) = self.read_buffer(&mut buf, protocol::TAVARUA_BUF_RAW_RDS) else {
+            log_msg!(self.log, "rds", "raw read failed");
+            return;
+        };
+
+        if bytes == 0 {
+            log_msg!(self.log, "rds", "raw read failed bytes=0");
+            return;
+        }
+
+        let dump = format_hex_dump(&buf[..bytes], 32);
+        log_msg!(
+            self.log,
+            "rds",
+            "raw len={bytes} data={dump}{}",
+            if bytes > 32 { " ..." } else { "" }
+        );
+
+        if let Some(country) = parser::parse_v4l2_raw_rds_ecc(&buf[..bytes]) {
+            log_msg!(self.log, "rds", "ecc country={country}");
+            let mut patch = RadioStatePatch::empty();
+            patch.country = Some(country.to_owned());
+            self.sink.send_radio_state_patch(&patch);
+        }
+    }
+
+    pub(super) fn extract_rt_plus(&self) {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
+
+        let Ok(bytes) = self.read_buffer(&mut buf, protocol::TAVARUA_BUF_RT_PLUS) else {
+            log_msg!(self.log, "rds", "rt+ read failed");
+            return;
+        };
+
+        if bytes <= 1 {
+            log_msg!(self.log, "rds", "rt+ read failed bytes={bytes}");
+            return;
+        }
+
+        let dump = format_hex_dump(&buf[..bytes], 32);
+        let payload_len = (buf[0] as usize).min(bytes);
+        let rt_ert_flag = buf[1];
+        log_msg!(
+            self.log,
+            "rds",
+            "rt+ len={payload_len} rt_ert={rt_ert_flag} data={dump}{}",
+            if bytes > 32 { " ..." } else { "" }
+        );
+
+        let parsed =
+            parser::parse_rds_rt_plus_payload(&buf[..payload_len], parser::RdsRtPlusKind::V4l2Qcom);
+
+        if let Some(parsed) = parsed {
+            let mut rt_plus = self.rt_plus.lock().unwrap();
+            let mut patch = RadioStatePatch::empty();
+
+            if parsed.ert {
+                log_msg!(
+                    self.log,
+                    "rds",
+                    "rt+ tags belong to eRT (unsupported), ignoring ordinary RT slicing"
+                );
+                rt_plus.clear_tags();
+            } else {
+                rt_plus.set_tags(&parsed, false);
+            }
+
+            patch.apply_rt_plus_fields(rt_plus.fields());
+            drop(rt_plus);
+            self.sink.send_radio_state_patch(&patch);
+        }
+    }
+
+    pub(super) fn extract_ert(&self) {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
+
+        let Ok(bytes) = self.read_buffer(&mut buf, protocol::TAVARUA_BUF_ERT) else {
+            log_msg!(self.log, "rds", "ert read failed");
+            return;
+        };
+
+        if bytes <= 3 {
+            log_msg!(self.log, "rds", "ert read failed bytes={bytes}");
+            return;
+        }
+
+        let dump = format_hex_dump(&buf[..bytes], 32);
+        let text_len = (buf[0] as usize).min(bytes - 3);
+        let text = String::from_utf8_lossy(&buf[3..3 + text_len]);
+        log_msg!(
+            self.log,
+            "rds",
+            "ert len={text_len} utf8={} formatting={} text=`{text}` data={dump}{}",
+            buf[1],
+            buf[2],
+            if bytes > 32 { " ..." } else { "" }
+        );
+    }
+
+    pub(super) fn extract_rds_af_list(&self) -> Vec<i32> {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
+
+        let Ok(bytes) = self.read_buffer(&mut buf, protocol::TAVARUA_BUF_AF_LIST) else {
+            return Vec::new();
+        };
+
+        if bytes < 7 {
+            return Vec::new();
+        }
+
+        let Some(af) = parser::parse_rds_af_payload(&buf[..bytes]) else {
+            log_msg!(
+                self.log,
+                "af",
+                "invalid list marker={} count={}",
+                buf[4],
+                buf[4]
+            );
+            return Vec::new();
+        };
+
+        log_msg!(
+            self.log,
+            "af",
+            "parsed {} frequencies",
+            af.frequencies_khz.len()
+        );
+        af.frequencies_khz
+    }
+}
