@@ -61,6 +61,13 @@
 	<string name="pref_app_group_appearance">Appearance</string>
 	<string name="pref_app_group_startup">Startup</string>
 	<string name="pref_app_group_playback">Playback</string>
+	<string name="pref_app_group_controls">Button actions</string>
+	<string name="pref_app_button_notification">Notification arrows</string>
+	<string name="pref_app_button_widget">Widget arrows</string>
+	<string name="pref_app_button_headset">Headset buttons</string>
+	<string name="pref_button_action_step">Step</string>
+	<string name="pref_button_action_seek">Seek</string>
+	<string name="pref_button_action_favorites">Favorites</string>
 	<string name="pref_header_info">Info</string>
 	<string name="pref_tuner_spacing">Spacing</string>
 	<string name="pref_app_auto_startup">Autostart</string>
@@ -174,9 +181,6 @@
 	<string name="toast_record_ended">Record saved as %1$s\nDuration: %3$s (%2$.1f MB)</string>
 	<string name="main_warning_pref_changed_title">Attention!</string>
 	<string name="main_warning_pref_changed_content">To apply some settings that you changed, you need to completely restart the application:\n1. Stop the tuner (shutdown button at the top)\n2. Close and swipe the application out of multitasking\n3. Launch the application.</string>
-	<string name="pref_notification_seek_by_favorites">Navigate through favorites</string>
-	<string name="pref_notification_seek_by_favorites_enabled">Using the arrows in the notification, jump to the prev/next favorite</string>
-	<string name="pref_notification_seek_by_favorites_disabled">Use the arrows in the notification to search for the prev/next station</string>
     <string name="main_error_launching">An error occurred while starting the tuner. The application cannot work on this device.</string>
 	<string name="main_error_launching_title">Fatal error</string>
     <string name="pref_header_rds">RDS (Radio Data System)</string>

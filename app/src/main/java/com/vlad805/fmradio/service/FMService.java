@@ -36,6 +36,7 @@ import com.vlad805.fmradio.controller.StateListener;
 import com.vlad805.fmradio.controller.TunerStatus;
 import com.vlad805.fmradio.diagnostics.DiagnosticLogCollector;
 import com.vlad805.fmradio.recordings.RecordingAudioPlayer;
+import com.vlad805.fmradio.enums.ButtonAction;
 import com.vlad805.fmradio.enums.Direction;
 import com.vlad805.fmradio.enums.PowerMode;
 import com.vlad805.fmradio.enums.RecordingFormat;
@@ -78,6 +79,7 @@ public class FMService extends Service implements RadioServiceController, FMEven
     public static final String ACTION_RECORD_START = ACTION_PREFIX + "RECORD_START";
     public static final String ACTION_RECORD_STOP = ACTION_PREFIX + "RECORD_STOP";
     public static final String ACTION_NOTIFICATION_SEEK = ACTION_PREFIX + "NOTIFICATION_SEEK";
+    public static final String ACTION_WIDGET_SEEK = ACTION_PREFIX + "WIDGET_SEEK";
 
     public static final String EXTRA_SEEK_DIRECTION = "seek_direction";
 
@@ -311,7 +313,13 @@ public class FMService extends Service implements RadioServiceController, FMEven
 
             case ACTION_NOTIFICATION_SEEK: {
                 final int direction = intent.getIntExtra(EXTRA_SEEK_DIRECTION, 1);
-                seekByNotificationRule(direction);
+                performButtonAction(mStorage.getNotificationButtonAction(), direction);
+                break;
+            }
+
+            case ACTION_WIDGET_SEEK: {
+                final int direction = intent.getIntExtra(EXTRA_SEEK_DIRECTION, 1);
+                performButtonAction(mStorage.getWidgetButtonAction(), direction);
                 break;
             }
 
@@ -1152,11 +1160,25 @@ public class FMService extends Service implements RadioServiceController, FMEven
         mTunerDriver.setAutoAf(desired);
     }
 
-    private void seekByNotificationRule(final int direction) {
-        if (mStorage.isNotificationSeekByFavorites()) {
-            navigateThroughFavorite(direction);
-        } else {
-            hwSeek(direction >= 0 ? Direction.UP : Direction.DOWN);
+    private void performButtonAction(@NonNull final ButtonAction action, final int direction) {
+        final Direction dir = direction >= 0 ? Direction.UP : Direction.DOWN;
+
+        switch (action) {
+            case STEP: {
+                jump(dir);
+                break;
+            }
+
+            case FAVORITES: {
+                navigateThroughFavorite(direction);
+                break;
+            }
+
+            case SEEK:
+            default: {
+                hwSeek(dir);
+                break;
+            }
         }
     }
 
@@ -1180,12 +1202,12 @@ public class FMService extends Service implements RadioServiceController, FMEven
 
             @Override
             public void onSkipToNext() {
-                seekByNotificationRule(1);
+                performButtonAction(mStorage.getHeadsetButtonAction(), 1);
             }
 
             @Override
             public void onSkipToPrevious() {
-                seekByNotificationRule(-1);
+                performButtonAction(mStorage.getHeadsetButtonAction(), -1);
             }
 
             @Override

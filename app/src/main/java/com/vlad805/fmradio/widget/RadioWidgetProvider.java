@@ -304,7 +304,7 @@ public class RadioWidgetProvider extends AppWidgetProvider {
         // Seek prev / next (present in 4x1 layout)
         if (layoutResId == R.layout.widget_radio_4x1) {
             final Intent prevIntent = new Intent(context, FMService.class)
-                    .setAction(FMService.ACTION_NOTIFICATION_SEEK)
+                    .setAction(FMService.ACTION_WIDGET_SEEK)
                     .putExtra(FMService.EXTRA_SEEK_DIRECTION, -1);
             views.setOnClickPendingIntent(
                     R.id.widget_btn_prev,
@@ -312,7 +312,7 @@ public class RadioWidgetProvider extends AppWidgetProvider {
             );
 
             final Intent nextIntent = new Intent(context, FMService.class)
-                    .setAction(FMService.ACTION_NOTIFICATION_SEEK)
+                    .setAction(FMService.ACTION_WIDGET_SEEK)
                     .putExtra(FMService.EXTRA_SEEK_DIRECTION, 1);
             views.setOnClickPendingIntent(
                     R.id.widget_btn_next,

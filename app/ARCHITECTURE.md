@@ -94,9 +94,10 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
   - `ACTION_STOP` — delegates to `disable()`.
   - `ACTION_RECORD_START` / `ACTION_RECORD_STOP` — delegates to
     `startRecord()` / `stopRecord()`.
-  - `ACTION_NOTIFICATION_SEEK` (`EXTRA_SEEK_DIRECTION`) — calls
-    `navigateThroughFavorite(direction)` when `notification_seek_by_favorites`
-    is enabled, otherwise `hwSeek(...)`.
+  - `ACTION_NOTIFICATION_SEEK` / `ACTION_WIDGET_SEEK` (`EXTRA_SEEK_DIRECTION`) —
+    dispatches `ButtonAction` (`STEP` → `jump(...)`, `SEEK` → `hwSeek(...)`,
+    `FAVORITES` → `navigateThroughFavorite(...)`) according to
+    `app_button_notification` / `app_button_widget`.
 - `enable()`: idempotent (no-op if status is already `INSTALLING`, `INSTALLED`,
   `LAUNCHING`, `LAUNCHED`, `ENABLING`, or `ENABLED`). Promotes the service via
   `startService(ACTION_START)` and drives `prepareBinary()` → `INSTALLED` →
@@ -164,7 +165,7 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
   `RoutingAudioService` is active so the system routes wired headset and
   Bluetooth media keys to RFM without keeping `AudioFlinger` awake). Maps
   Play/Pause/Stop, Skip Next/Previous (honoring
-  `notification_seek_by_favorites`), and custom record actions, and publishes
+  `app_button_headset`), and custom record actions, and publishes
   deduplicated station/RT metadata for AVRCP and external controllers.
 
 ## Controller Layer
@@ -603,8 +604,11 @@ inside `Storage.java`.
 | `recording_disable_auto_af` | true | temporarily suppress Auto-AF during active recording |
 | `recording_show_notify` | true | recording progress notification |
 | `app_auto_startup` | false | start audio on app launch |
+| `audio_stop_on_disconnect` | true | stop playback vs fall back to speaker when active headset disconnects |
+| `app_button_notification` | `"seek"` | notification prev/next action (`step` / `seek` / `favorites`, `ButtonAction`) |
+| `app_button_widget` | `"seek"` | widget prev/next action (`step` / `seek` / `favorites`, `ButtonAction`) |
+| `app_button_headset` | `"seek"` | headset media next/prev action (`step` / `seek` / `favorites`, `ButtonAction`) |
 | `notification_show_ps` | true | PS in the notification title |
-| `notification_seek_by_favorites` | false | notification seek steps through favorites |
 | `diagnostics_logging` | false | opt-in 16 MB RAM logcat ring buffer (`screen_diagnostics`) |
 | `frequency_last` | 87500 | internal native `int`, restored on enable |
 | `detected_backend` | `""` | internal `String`, persisted `TunerDriver` name |

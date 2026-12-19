@@ -318,6 +318,43 @@
 
         </PreferenceCategory>
 
+        <PreferenceCategory
+            app:iconSpaceReserved="false"
+            app:key="app_group_controls"
+            app:title="@string/pref_app_group_controls">
+
+            <com.vlad805.fmradio.preferences.ExpandableListPreference
+                app:defaultValue="seek"
+                app:dialogTitle="@string/pref_app_button_notification"
+                app:entries="@array/pref_button_action_entries"
+                app:entryValues="@array/pref_button_action_values"
+                app:icon="@drawable/ic_notifications"
+                app:key="app_button_notification"
+                app:title="@string/pref_app_button_notification"
+                app:useSimpleSummaryProvider="true" />
+
+            <com.vlad805.fmradio.preferences.ExpandableListPreference
+                app:defaultValue="seek"
+                app:dialogTitle="@string/pref_app_button_widget"
+                app:entries="@array/pref_button_action_entries"
+                app:entryValues="@array/pref_button_action_values"
+                app:icon="@drawable/ic_widgets"
+                app:key="app_button_widget"
+                app:title="@string/pref_app_button_widget"
+                app:useSimpleSummaryProvider="true" />
+
+            <com.vlad805.fmradio.preferences.ExpandableListPreference
+                app:defaultValue="seek"
+                app:dialogTitle="@string/pref_app_button_headset"
+                app:entries="@array/pref_button_action_entries"
+                app:entryValues="@array/pref_button_action_values"
+                app:icon="@drawable/ic_headphones"
+                app:key="app_button_headset"
+                app:title="@string/pref_app_button_headset"
+                app:useSimpleSummaryProvider="true" />
+
+        </PreferenceCategory>
+
     </PreferenceScreen>
 
     <PreferenceScreen
@@ -332,14 +369,6 @@
             app:summaryOff="@string/pref_notification_show_ps_disabled"
             app:summaryOn="@string/pref_notification_show_ps_enabled"
             app:title="@string/pref_notification_show_ps" />
-
-        <SwitchPreferenceCompat
-            app:defaultValue="false"
-            app:icon="@drawable/ic_seek_arrows"
-            app:key="notification_seek_by_favorites"
-            app:summaryOff="@string/pref_notification_seek_by_favorites_disabled"
-            app:summaryOn="@string/pref_notification_seek_by_favorites_enabled"
-            app:title="@string/pref_notification_seek_by_favorites" />
 
     </PreferenceScreen>
 

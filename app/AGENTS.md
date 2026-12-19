@@ -255,7 +255,8 @@ For Qualcomm V4L2, `jump` also updates the displayed frequency through the
   `recording_directory`/`recording_filename` (templates `$f $y $m $d $h $i $s
   $r`), `recording_mode`, `recording_save_past`,
   `recording_show_notify`, `app_auto_startup`, `app_favorites_columns`, `app_theme`,
-  `notification_show_ps`, `notification_seek_by_favorites`. Feature availability is driven by
+  `audio_stop_on_disconnect`, `app_button_notification`, `app_button_widget`,
+  `app_button_headset`, `notification_show_ps`. Feature availability is driven by
   `TunerDriver` capability flags (`hasKnownCapabilities`, `supportsSoftMute`,
   `supportsNotchFilter`, `supportsAntenna`, `supportsAutoAf`,
   `supportsJapanWide`, `supportsStereoDetection`, `supportsClockTime`, `getJapanStandardUpperKhz`);

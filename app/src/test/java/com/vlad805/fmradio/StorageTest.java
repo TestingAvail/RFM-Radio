@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import androidx.annotation.Nullable;
 
 import com.vlad805.fmradio.enums.AppTheme;
+import com.vlad805.fmradio.enums.ButtonAction;
 import com.vlad805.fmradio.enums.RdsCtDisplayMode;
 import com.vlad805.fmradio.enums.RecordingFormat;
 import com.vlad805.fmradio.service.fm.implementation.NativeTunerController;
@@ -111,8 +112,10 @@ public class StorageTest {
         assertEquals(Storage.Default.APP_AUTO_STARTUP, storage.isAutoStartupEnabled());
         assertEquals(Storage.Default.APP_FAVORITES_COLUMNS, storage.getFavoritesColumns());
         assertEquals(Storage.Default.APP_THEME, storage.getAppTheme());
+        assertEquals(Storage.Default.APP_BUTTON_ACTION, storage.getNotificationButtonAction());
+        assertEquals(Storage.Default.APP_BUTTON_ACTION, storage.getWidgetButtonAction());
+        assertEquals(Storage.Default.APP_BUTTON_ACTION, storage.getHeadsetButtonAction());
         assertEquals(Storage.Default.NOTIFICATION_SHOW_RDS, storage.isNotificationShowRds());
-        assertEquals(Storage.Default.NOTIFICATION_SEEK_BY_FAVORITES, storage.isNotificationSeekByFavorites());
         assertEquals(Storage.Default.DIAGNOSTICS_LOGGING, storage.isDiagnosticLoggingEnabled());
 
         assertEquals(Storage.Default.LAST_FREQUENCY, storage.getLastFrequency());
@@ -178,11 +181,19 @@ public class StorageTest {
         storageDefaults.put(Storage.Key.APP_AUTO_STARTUP, String.valueOf(storage.isAutoStartupEnabled()));
         storageDefaults.put(Storage.Key.APP_FAVORITES_COLUMNS, String.valueOf(storage.getFavoritesColumns()));
         storageDefaults.put(Storage.Key.APP_THEME, storage.getAppTheme().getPreferenceValue());
-        storageDefaults.put(Storage.Key.NOTIFICATION_SHOW_RDS, String.valueOf(storage.isNotificationShowRds()));
         storageDefaults.put(
-                Storage.Key.NOTIFICATION_SEEK_BY_FAVORITES,
-                String.valueOf(storage.isNotificationSeekByFavorites())
+                Storage.Key.APP_BUTTON_NOTIFICATION,
+                storage.getNotificationButtonAction().getPreferenceValue()
         );
+        storageDefaults.put(
+                Storage.Key.APP_BUTTON_WIDGET,
+                storage.getWidgetButtonAction().getPreferenceValue()
+        );
+        storageDefaults.put(
+                Storage.Key.APP_BUTTON_HEADSET,
+                storage.getHeadsetButtonAction().getPreferenceValue()
+        );
+        storageDefaults.put(Storage.Key.NOTIFICATION_SHOW_RDS, String.valueOf(storage.isNotificationShowRds()));
         storageDefaults.put(
                 Storage.Key.DIAGNOSTICS_LOGGING,
                 String.valueOf(storage.isDiagnosticLoggingEnabled())
@@ -227,8 +238,10 @@ public class StorageTest {
                 .putBoolean(Storage.Key.APP_AUTO_STARTUP, true)
                 .putString(Storage.Key.APP_FAVORITES_COLUMNS, "2")
                 .putString(Storage.Key.APP_THEME, AppTheme.DARK.getPreferenceValue())
+                .putString(Storage.Key.APP_BUTTON_NOTIFICATION, ButtonAction.STEP.getPreferenceValue())
+                .putString(Storage.Key.APP_BUTTON_WIDGET, ButtonAction.FAVORITES.getPreferenceValue())
+                .putString(Storage.Key.APP_BUTTON_HEADSET, ButtonAction.SEEK.getPreferenceValue())
                 .putBoolean(Storage.Key.NOTIFICATION_SHOW_RDS, false)
-                .putBoolean(Storage.Key.NOTIFICATION_SEEK_BY_FAVORITES, true)
                 .putBoolean(Storage.Key.DIAGNOSTICS_LOGGING, true)
                 .apply();
 
@@ -255,8 +268,10 @@ public class StorageTest {
         assertTrue(storage.isAutoStartupEnabled());
         assertEquals(2, storage.getFavoritesColumns());
         assertEquals(AppTheme.DARK, storage.getAppTheme());
+        assertEquals(ButtonAction.STEP, storage.getNotificationButtonAction());
+        assertEquals(ButtonAction.FAVORITES, storage.getWidgetButtonAction());
+        assertEquals(ButtonAction.SEEK, storage.getHeadsetButtonAction());
         assertFalse(storage.isNotificationShowRds());
-        assertTrue(storage.isNotificationSeekByFavorites());
         assertTrue(storage.isDiagnosticLoggingEnabled());
 
         // setRegion must persist as String so AndroidX ListPreference never throws ClassCastException.
@@ -322,6 +337,16 @@ public class StorageTest {
     }
 
     @Test
+    public void buttonActionFromPreferenceValueNormalizesAndFallsBackToSeek() {
+        assertEquals(ButtonAction.STEP, ButtonAction.fromPreferenceValue("step"));
+        assertEquals(ButtonAction.STEP, ButtonAction.fromPreferenceValue(" STEP "));
+        assertEquals(ButtonAction.SEEK, ButtonAction.fromPreferenceValue("seek"));
+        assertEquals(ButtonAction.FAVORITES, ButtonAction.fromPreferenceValue("Favorites"));
+        assertEquals(ButtonAction.SEEK, ButtonAction.fromPreferenceValue(null));
+        assertEquals(ButtonAction.SEEK, ButtonAction.fromPreferenceValue("unknown"));
+    }
+
+    @Test
     public void identifiesTunerPreferenceKeysForServiceListenerFiltering() {
         assertTrue(NativeTunerController.isTunerPreferenceKey(Storage.Key.TUNER_REGION));
         assertTrue(NativeTunerController.isTunerPreferenceKey(Storage.Key.TUNER_SPACING));
@@ -345,6 +370,9 @@ public class StorageTest {
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.NOTIFICATION_SHOW_RDS));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.APP_FAVORITES_COLUMNS));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.APP_THEME));
+        assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.APP_BUTTON_NOTIFICATION));
+        assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.APP_BUTTON_WIDGET));
+        assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.APP_BUTTON_HEADSET));
     }
 
     private static File resolveAppResource(final String relativePath) {

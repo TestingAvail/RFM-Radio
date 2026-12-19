@@ -86,6 +86,18 @@
         <item>full</item>
     </string-array>
 
+    <string-array name="pref_button_action_entries" translatable="false">
+        <item>@string/pref_button_action_step</item>
+        <item>@string/pref_button_action_seek</item>
+        <item>@string/pref_button_action_favorites</item>
+    </string-array>
+
+    <string-array name="pref_button_action_values" translatable="false">
+        <item>step</item>
+        <item>seek</item>
+        <item>favorites</item>
+    </string-array>
+
     <string-array name="pref_recording_format_entries" translatable="false">
         <item>@string/pref_recording_format_mp3</item>
         <item>@string/pref_recording_format_opus</item>

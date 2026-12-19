@@ -9,6 +9,7 @@ import androidx.annotation.VisibleForTesting;
 import androidx.preference.PreferenceManager;
 
 import com.vlad805.fmradio.enums.AppTheme;
+import com.vlad805.fmradio.enums.ButtonAction;
 import com.vlad805.fmradio.enums.RdsCtDisplayMode;
 import com.vlad805.fmradio.enums.RecordingFormat;
 import com.vlad805.fmradio.service.audio.AudioRouteController;
@@ -52,9 +53,11 @@ public final class Storage {
 		public static final String APP_AUTO_STARTUP = "app_auto_startup";
 		public static final String APP_FAVORITES_COLUMNS = "app_favorites_columns";
 		public static final String APP_THEME = "app_theme";
+		public static final String APP_BUTTON_NOTIFICATION = "app_button_notification";
+		public static final String APP_BUTTON_WIDGET = "app_button_widget";
+		public static final String APP_BUTTON_HEADSET = "app_button_headset";
 
 		public static final String NOTIFICATION_SHOW_RDS = "notification_show_ps";
-		public static final String NOTIFICATION_SEEK_BY_FAVORITES = "notification_seek_by_favorites";
 
 		public static final String DIAGNOSTICS_LOGGING = "diagnostics_logging";
 
@@ -106,9 +109,9 @@ public final class Storage {
 		static final boolean APP_AUTO_STARTUP = false;
 		static final int APP_FAVORITES_COLUMNS = 3;
 		static final AppTheme APP_THEME = AppTheme.SYSTEM;
+		static final ButtonAction APP_BUTTON_ACTION = ButtonAction.SEEK;
 
 		static final boolean NOTIFICATION_SHOW_RDS = true;
-		static final boolean NOTIFICATION_SEEK_BY_FAVORITES = false;
 
 		static final boolean DIAGNOSTICS_LOGGING = false;
 
@@ -303,10 +306,25 @@ public final class Storage {
 		return getPrefBoolean(Key.NOTIFICATION_SHOW_RDS, Default.NOTIFICATION_SHOW_RDS);
 	}
 
-	public boolean isNotificationSeekByFavorites() {
-		return getPrefBoolean(
-				Key.NOTIFICATION_SEEK_BY_FAVORITES,
-				Default.NOTIFICATION_SEEK_BY_FAVORITES
+	@NonNull
+	public ButtonAction getNotificationButtonAction() {
+		return getButtonAction(Key.APP_BUTTON_NOTIFICATION);
+	}
+
+	@NonNull
+	public ButtonAction getWidgetButtonAction() {
+		return getButtonAction(Key.APP_BUTTON_WIDGET);
+	}
+
+	@NonNull
+	public ButtonAction getHeadsetButtonAction() {
+		return getButtonAction(Key.APP_BUTTON_HEADSET);
+	}
+
+	@NonNull
+	private ButtonAction getButtonAction(@NonNull final String key) {
+		return ButtonAction.fromPreferenceValue(
+				getPrefString(key, Default.APP_BUTTON_ACTION.getPreferenceValue())
 		);
 	}
 
