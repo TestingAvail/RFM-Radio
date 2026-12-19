@@ -421,15 +421,17 @@ public class FMService extends Service implements RadioServiceController, FMEven
     }
 
     @Override
-    public void toggleSpeaker() {
+    public void setAudioOutput(@NonNull final AudioOutput output) {
         if (mAudioService == null || mState.getStatus() != TunerStatus.ENABLED) {
             return;
         }
-        final AudioOutput nextOutput = mAudioService.getOutput() == AudioOutput.SPEAKER
-                ? AudioOutput.HEADPHONES
-                : AudioOutput.SPEAKER;
-        mAudioService.setOutput(nextOutput);
-        onInternalStateChanged(mState.applyForceSpeaker(nextOutput == AudioOutput.SPEAKER));
+
+        mAudioService.setOutput(output);
+        final AudioOutput actual = mAudioService.getOutput();
+
+        if (actual != mState.getAudioOutput()) {
+            onInternalStateChanged(mState.applyAudioOutput(actual));
+        }
     }
 
     @Override
@@ -531,8 +533,8 @@ public class FMService extends Service implements RadioServiceController, FMEven
         if (mState.isRecording()) {
             mode |= mState.applyRecordingStopped();
         }
-        if (mState.isForceSpeaker()) {
-            mode |= mState.applyForceSpeaker(false);
+        if (mState.getAudioOutput() != AudioOutput.HEADPHONES) {
+            mode |= mState.applyAudioOutput(AudioOutput.HEADPHONES);
         }
         if (mState.getStatus() != TunerStatus.IDLE) {
             mode |= mState.applyStatus(TunerStatus.IDLE);
@@ -945,6 +947,25 @@ public class FMService extends Service implements RadioServiceController, FMEven
 
         if (audioService != null) {
             audioService.setPreRollSeconds(mStorage.getRecordingPreRollSeconds());
+            audioService.setDisconnectBehavior(mStorage.getAudioDisconnectBehavior());
+
+            audioService.setOnOutputChangedListener(output -> runOnMainThread(() -> {
+                if (!mDestroyed && mState != null && output != null && output != mState.getAudioOutput()) {
+                    onInternalStateChanged(mState.applyAudioOutput(output));
+                }
+            }));
+
+            audioService.setOnDisconnectStopListener(() -> runOnMainThread(() -> {
+                if (!mDestroyed && mState != null && isActiveStatus(mState.getStatus())) {
+                    disable();
+                }
+            }));
+
+            final AudioOutput initialOutput = audioService.getOutput();
+
+            if (initialOutput != mState.getAudioOutput()) {
+                onInternalStateChanged(mState.applyAudioOutput(initialOutput));
+            }
 
             if (audioService instanceof IAudioRecordable) {
                 ((IAudioRecordable) audioService).updateRds(createRdsSnapshot(mState));
@@ -1054,6 +1075,14 @@ public class FMService extends Service implements RadioServiceController, FMEven
         if (Storage.Key.RECORDING_PRE_ROLL_SECONDS.equals(key)) {
             if (mAudioService != null) {
                 mAudioService.setPreRollSeconds(mStorage.getRecordingPreRollSeconds());
+            }
+
+            return;
+        }
+
+        if (Storage.Key.AUDIO_STOP_ON_DISCONNECT.equals(key)) {
+            if (mAudioService != null) {
+                mAudioService.setDisconnectBehavior(mStorage.getAudioDisconnectBehavior());
             }
 
             return;

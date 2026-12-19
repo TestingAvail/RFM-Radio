@@ -53,7 +53,7 @@ live in `Storage.java`.
 | `preferences/` | 4 | `BandUtils`, `DescriptionPreference`, `RecordingPathInfoPreference`, `DiagnosticLogPreviewPreference` |
 | `receivers/` | 1 | `CallReceiver` |
 | `service/` | 2 | `FMService`, `FMNotificationManager` |
-| `service/audio/` | 9 | `AudioOutput`, `AudioSelection`, `AudioLifecycle`, `RoutedAudioPolicy`, `QualcommRoutedAudio`, `SamsungS610Audio`, `AudioService`, `RoutingAudioService`, `LightAudioService` |
+| `service/audio/` | 12 | `AudioOutput`, `AudioOutputDevices`, `AudioRouteController`, `BluetoothPcmBridge`, `AudioSelection`, `AudioLifecycle`, `RoutedAudioPolicy`, `QualcommRoutedAudio`, `SamsungS610Audio`, `AudioService`, `RoutingAudioService`, `LightAudioService` |
 | `service/fm/` | 3 | `FMEventCallback`, `RadioStatePatch`, `RecordError` |
 | `service/fm/communication/` | 3 | `NativeProcessSession`, `NativeEventParser`, `Request` |
 | `service/fm/implementation/` | 2 | `NativeTunerController`, `TunerCommandFormat` |
@@ -122,13 +122,16 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
   recording progress ticks), and notifies all `StateListener`s.
 - `addStateListener(StateListener)`: adds listener and immediately invokes
   `onStateUpdated(mState, RadioState.INITIAL_SNAPSHOT_MASK)`.
-- `toggleSpeaker()`: switches `AudioOutput` (`HEADPHONES`/`SPEAKER`) via
-  `mAudioService.getOutput()` / `setOutput(...)` and applies
-  `mState.applyForceSpeaker(...)`.
-- `onPreferenceChanged`: updates pre-roll on `RECORDING_SAVE_PAST`, refreshes
-  playback notification on `NOTIFICATION_SHOW_RDS`, and forwards tuner
-  preference changes (`NativeTunerController.isTunerPreferenceKey`) to
-  `setupTunerByPreferences` only when `mState.getStatus() == TunerStatus.ENABLED`.
+- `setAudioOutput(AudioOutput)`: switches `AudioOutput` (`HEADPHONES` / `SPEAKER` /
+  `BLUETOOTH`) via `mAudioService.setOutput(...)` and updates `mState` via
+  `mState.applyAudioOutput(...)` (also driven by `AudioService.OnOutputChangedListener`
+  on playback start and hotplug transitions, and `OnDisconnectStopListener` → `disable()`
+  when `audio_stop_on_disconnect` is enabled).
+- `onPreferenceChanged`: updates pre-roll on `RECORDING_PRE_ROLL_SECONDS`, updates
+  disconnect behavior on `AUDIO_STOP_ON_DISCONNECT`, refreshes playback notification on
+  `NOTIFICATION_SHOW_RDS`, and forwards tuner preference changes
+  (`NativeTunerController.isTunerPreferenceKey`) to `setupTunerByPreferences` only when
+  `mState.getStatus() == TunerStatus.ENABLED`.
 - Backend resolution: `TunerDriverDetector.getTunerDriver()` gates launching
   `fmbin` (`/sys/class/video4linux/radio0/name` allowlist `iris`/`tavarua` or
   `/dev/radio0` fallback → `V4L2_QCOM`; `s610` → `V4L2_EXYNOS`;
@@ -169,7 +172,7 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
 - `controller/RadioServiceController.java` — interface exposed by
   `FMService.LocalBinder`: `getState()`, `enable()`, `disable()`,
   `setFrequency()`, `jump()`, `hwSeek()`, `hwSearch()`, `cancelHwSearch()`,
-  `setPowerMode()`, `toggleSpeaker()`, `startRecord()`, `stopRecord()`,
+  `setPowerMode()`, `setAudioOutput()`, `startRecord()`, `stopRecord()`,
   `addStateListener()`/`removeStateListener()`,
   `addEventListener()`/`removeEventListener()`.
 - `controller/RadioClient.java` — Activity-scoped `ServiceConnection` wrapper
@@ -341,15 +344,30 @@ used by `NativeTunerController`: `init` 10000, `enable`/`disable` 5000,
   with completion callback). Distinguishes requested vs confirmed applied
   volume (`getAppliedVolume()`) using strict generation matching so
   failed/stale updates roll back deduplication without corrupting capture gain.
+- `AudioRouteController.java` + `AudioOutputDevices.java` — pure JVM-tested
+  routing state machine owned by `AudioService` (shared by `RoutingAudioService`
+  and `LightAudioService`). Takes `ConnectedDevices` snapshots from
+  `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` so initial `AudioDeviceCallback`
+  bursts and input/output duplicates never trigger spurious switches. Resolves
+  initial route on playback start (`HEADPHONES` if wired, else `SPEAKER`),
+  switches `SPEAKER -> HEADPHONES` on wired plug-in (preserving `BLUETOOTH` when
+  a wire is plugged in as an antenna), falls back to `HEADPHONES` on Bluetooth
+  disconnect when wired headphones are connected, and handles disconnect with no
+  remaining headset according to `audio_stop_on_disconnect` (`STOP_PLAYBACK` vs
+  `SWITCH_TO_SPEAKER`).
+- `BluetoothPcmBridge.java` — non-blocking `AudioTrack` (`MODE_STREAM`,
+  `setPreferredDevice`) fed from `RoutingAudioService`'s `TYPE_FM_TUNER` capture
+  loop when `AudioOutput.BLUETOOTH` is active.
 - `RoutingAudioService.java` (API ≥ 26) — owns audio focus, hidden
-  `VOLUME_CHANGED_ACTION` listener, and FM capture (`AudioRecord` 48000 Hz
-  stereo PCM16 with `setPreferredDevice(TYPE_FM_TUNER)` found by
-  `findFmTunerInputDevice`; Samsung Exynos also tries source `11`,
+  `VOLUME_CHANGED_ACTION` listener, Bluetooth PCM bridge lifecycle, and FM capture
+  (`AudioRecord` 48000 Hz stereo PCM16 with `setPreferredDevice(TYPE_FM_TUNER)`
+  found by `findFmTunerInputDevice`; Samsung Exynos also tries source `11`,
   `fmradio_recoding=on/off`, `MediaSession` volume bypass, and
   `compensateExynosVolume` guarded by `ExynosGainCompensationTracker` across
-  `recordBufferShorts` drain transitions); `Fm2RecordPcm` thread feeds
-  `PcmRecorderSession`. Delegates output routing and speaker side effects to
-  its `RoutedAudioPolicy`. Does not run a duplicate recording progress timer.
+  `recordBufferShorts` drain transitions); `Fm2RecordPcm` thread feeds both
+  `PcmRecorderSession` and `BluetoothPcmBridge`. Delegates low-level output
+  routing and volume updates to its `RoutedAudioPolicy`. Does not run a duplicate
+  recording progress timer.
 - `LightAudioService.java` (API < 26 loopback) — `AudioRecord` (source
   1998, 44100) → `AudioTrack` (`STREAM_MUSIC`) loop on a thread; the same
   `PcmRecorderSession.append()` sits on the capture path; same pre-roll;
@@ -534,8 +552,10 @@ Storage: JSON files in `getExternalFilesDir()/favorites/<name>.json`
   five bars). `MainControlsView` owns the main screen's transport deck animations,
   power button progress/color state, and animated `MONO/STEREO`, `AF`, and `REC`
   Material pills (`applyPillStyle`: `ChangeBounds` + color interpolation).
-  `AudioOutputBottomSheet` presents headphones/speaker switching via a Material 3
-  `BottomSheetDialog` (`bottom_sheet_audio_output`), `SignalInspectorController`
+  `AudioOutputBottomSheet` presents headphones/speaker/Bluetooth switching via a
+  Material 3 `BottomSheetDialog` (`bottom_sheet_audio_output`) with live
+  `AudioDeviceCallback` updates for wired headset availability and connected
+  Bluetooth sink name, `SignalInspectorController`
   owns `SignalHistoryBuffer` (80 samples), the live stacked SINR/RMSSI
   `SignalGraphView` inspector bottom sheet (`bottom_sheet_signal_inspector`), and
   `extended_signal_info` polling (350 ms while open, 2000 ms normal),
@@ -630,6 +650,7 @@ limits/spacing), `StorageTest` (string-backed UI preference parsing, native
 type round-trips, `ClassCastException` safety, and `preferences.xml` ↔
 `Storage` key/default parity), `AudioSelectionTest` (API/backend matrix),
 `AudioLifecycleTest` (start/stop ordering, idempotent teardown),
+`AudioRouteControllerTest` (initial route, offline plug/unplug, callback dedup, wired plug/unplug, BT antenna preservation, disconnect stop vs speaker fallback, manual selection validation),
 `QualcommRoutedAudioTest` (parameter order, `fm_status` reset, V4L2
 `FOR_MEDIA` vs `HCI_QCOM` Slimbus, loopback speaker toggle),
 `RoutingAudioServiceTest`, `SamsungS610AudioTest`, `PcmFormatTest`

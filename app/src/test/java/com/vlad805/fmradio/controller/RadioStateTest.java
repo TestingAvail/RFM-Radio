@@ -1,6 +1,7 @@
 package com.vlad805.fmradio.controller;
 
 import com.vlad805.fmradio.models.RtPlusInfo;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 import com.vlad805.fmradio.service.fm.RadioStatePatch;
 import com.vlad805.fmradio.view.SignalStrength;
 
@@ -264,9 +265,12 @@ public class RadioStateTest {
         assertFalse(state.isRecording());
         assertEquals(-1L, state.getRecordingStarted());
 
-        assertEquals(RadioState.SET_SPEAKER, state.applyForceSpeaker(true));
-        assertTrue(state.isForceSpeaker());
-        assertEquals(RadioState.SET_SPEAKER, state.applyForceSpeaker(false));
-        assertFalse(state.isForceSpeaker());
+        assertEquals(AudioOutput.HEADPHONES, state.getAudioOutput());
+        assertEquals(RadioState.SET_AUDIO_OUTPUT, state.applyAudioOutput(AudioOutput.SPEAKER));
+        assertEquals(AudioOutput.SPEAKER, state.getAudioOutput());
+        assertEquals(RadioState.SET_AUDIO_OUTPUT, state.applyAudioOutput(AudioOutput.BLUETOOTH));
+        assertEquals(AudioOutput.BLUETOOTH, state.getAudioOutput());
+        assertEquals(RadioState.SET_AUDIO_OUTPUT, state.applyAudioOutput(AudioOutput.HEADPHONES));
+        assertEquals(AudioOutput.HEADPHONES, state.getAudioOutput());
     }
 }

@@ -94,6 +94,7 @@ public class StorageTest {
         assertEquals(Storage.Default.TUNER_SIGNAL_THRESHOLD, storage.getSignalThreshold());
         assertEquals(Storage.Default.TUNER_ANTENNA, storage.getAntenna());
         assertEquals(Storage.Default.TUNER_POWER_MODE, storage.isLowPowerMode());
+        assertEquals(Storage.Default.AUDIO_STOP_ON_DISCONNECT, storage.isStopOnHeadsetDisconnect());
         assertEquals(Storage.Default.RDS_AUTO_AF, storage.isAutoAfEnabled());
         assertEquals(Storage.Default.RDS_CT_DISPLAY, storage.getRdsCtDisplayMode());
 
@@ -144,6 +145,7 @@ public class StorageTest {
         storageDefaults.put(Storage.Key.TUNER_STEREO, String.valueOf(storage.isStereoEnabled()));
         storageDefaults.put(Storage.Key.TUNER_SOFT_MUTE, String.valueOf(storage.isSoftMuteEnabled()));
         storageDefaults.put(Storage.Key.TUNER_NOTCH_FILTER, String.valueOf(storage.getNotchFilter()));
+        storageDefaults.put(Storage.Key.AUDIO_STOP_ON_DISCONNECT, String.valueOf(storage.isStopOnHeadsetDisconnect()));
         storageDefaults.put(Storage.Key.TUNER_SIGNAL_THRESHOLD, storage.getSignalThreshold());
         storageDefaults.put(Storage.Key.TUNER_ANTENNA, String.valueOf(storage.getAntenna()));
         storageDefaults.put(Storage.Key.TUNER_POWER_MODE, String.valueOf(storage.isLowPowerMode()));
@@ -338,6 +340,7 @@ public class StorageTest {
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.KEY_BINARY_APK_UPDATE_TIME));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.KEY_FAVORITES_LIST_CURRENT));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.RECORDING_PRE_ROLL_SECONDS));
+        assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.AUDIO_STOP_ON_DISCONNECT));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.RECORDING_FORMAT));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.NOTIFICATION_SHOW_RDS));
         assertFalse(NativeTunerController.isTunerPreferenceKey(Storage.Key.APP_FAVORITES_COLUMNS));

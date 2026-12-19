@@ -26,16 +26,20 @@ import com.vlad805.fmradio.service.recording.RecordingStorage;
 public final class RadioPermissionHelper {
     private static final int REQUEST_CODE_RECORD_PERMISSIONS = 1051;
     private static final int REQUEST_CODE_PLAYBACK_PERMISSION = 1052;
+    private static final int REQUEST_CODE_BLUETOOTH_PERMISSION = 1053;
 
     private final Activity mActivity;
     private final Toast mToast;
 
     private boolean mRecordPermissionsRequested = false;
     private boolean mPlaybackPermissionRequested = false;
+    private boolean mBluetoothPermissionRequested = false;
     @Nullable
     private Runnable mPendingRecordAction;
     @Nullable
     private Runnable mPendingPlaybackAction;
+    @Nullable
+    private Runnable mPendingBluetoothAction;
 
     public RadioPermissionHelper(@NonNull final Activity activity, @NonNull final Toast toast) {
         mActivity = activity;
@@ -94,6 +98,30 @@ public final class RadioPermissionHelper {
         ActivityCompat.requestPermissions(mActivity, permissions, REQUEST_CODE_RECORD_PERMISSIONS);
     }
 
+    /**
+     * Runs {@code onGranted} immediately when {@code RECORD_AUDIO} is already granted;
+     * otherwise prompts the user for Bluetooth PCM bridge capture permission.
+     */
+    public void runWithBluetoothOutputPermission(@NonNull final Runnable onGranted) {
+        if (hasPlaybackPermission()) {
+            onGranted.run();
+            return;
+        }
+
+        if (shouldOpenBluetoothPermissionSettings()) {
+            showBluetoothPermissionSettingsDialog();
+            return;
+        }
+
+        mPendingBluetoothAction = onGranted;
+        mBluetoothPermissionRequested = true;
+        ActivityCompat.requestPermissions(
+                mActivity,
+                new String[]{Manifest.permission.RECORD_AUDIO},
+                REQUEST_CODE_BLUETOOTH_PERMISSION
+        );
+    }
+
     public void onRequestPermissionsResult(final int requestCode) {
         if (requestCode == REQUEST_CODE_RECORD_PERMISSIONS) {
             final Runnable pending = mPendingRecordAction;
@@ -122,6 +150,21 @@ public final class RadioPermissionHelper {
                 pending.run();
             } else {
                 mToast.text(mActivity.getString(R.string.playback_permission_required)).show();
+            }
+        }
+
+        if (requestCode == REQUEST_CODE_BLUETOOTH_PERMISSION) {
+            final Runnable pending = mPendingBluetoothAction;
+            mPendingBluetoothAction = null;
+
+            if (pending == null) {
+                return;
+            }
+
+            if (hasPlaybackPermission()) {
+                pending.run();
+            } else {
+                mToast.text(mActivity.getString(R.string.bluetooth_permission_required)).show();
             }
         }
     }
@@ -189,6 +232,23 @@ public final class RadioPermissionHelper {
         new MaterialAlertDialogBuilder(mActivity)
                 .setTitle(R.string.playback_permission_required_title)
                 .setMessage(R.string.playback_permission_required)
+                .setPositiveButton(R.string.record_permissions_open_settings, (DialogInterface dialog, int which) -> openAppSettings())
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private boolean shouldOpenBluetoothPermissionSettings() {
+        if (!mBluetoothPermissionRequested) {
+            return false;
+        }
+
+        return !ActivityCompat.shouldShowRequestPermissionRationale(mActivity, Manifest.permission.RECORD_AUDIO);
+    }
+
+    private void showBluetoothPermissionSettingsDialog() {
+        new MaterialAlertDialogBuilder(mActivity)
+                .setTitle(R.string.bluetooth_permission_required_title)
+                .setMessage(R.string.bluetooth_permission_required)
                 .setPositiveButton(R.string.record_permissions_open_settings, (DialogInterface dialog, int which) -> openAppSettings())
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();

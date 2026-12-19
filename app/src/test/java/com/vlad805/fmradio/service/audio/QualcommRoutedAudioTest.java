@@ -189,7 +189,7 @@ public class QualcommRoutedAudioTest {
 
         assertEquals(
                 Arrays.asList(
-                        "framework:SPEAKER",
+                        "framework:HEADPHONES",
                         "param:fm_routing=" + DEVICE_OUT_SPEAKER,
                         "param:handle_fm=" + DEVICE_OUT_SPEAKER
                 ),
@@ -435,5 +435,76 @@ public class QualcommRoutedAudioTest {
         policy.onMusicVolumeChanged(AudioOutput.HEADPHONES);
 
         assertEquals(Collections.emptyList(), sinks.events);
+    }
+
+    @Test
+    public void v4l2ClearsForceSpeakerWhenSwitchingToBluetooth() {
+        final FakeSinks sinks = new FakeSinks();
+        sinks.fmStatus = "fm_status=1";
+        final QualcommRoutedAudio policy = new QualcommRoutedAudio(
+                sinks.parameters,
+                sinks.frameworkRoute,
+                sinks.forceUse,
+                sinks.volumeGain,
+                sinks.refreshRoute,
+                true,
+                DEVICE_OUT_FM,
+                DEVICE_OUT_SPEAKER,
+                DEVICE_OUT_WIRED_HEADSET,
+                false
+        );
+
+        policy.applyRoute(true, AudioOutput.SPEAKER, true);
+        policy.onInitialRouteApplied(AudioOutput.SPEAKER);
+        assertTrue(sinks.forceSpeakerState);
+
+        sinks.events.clear();
+        policy.applyRoute(true, AudioOutput.BLUETOOTH, false);
+
+        assertFalse(sinks.forceSpeakerState);
+        assertEquals(
+                Arrays.asList(
+                        "framework:BLUETOOTH",
+                        "forceUse:false",
+                        "get:fm_status",
+                        "param:fm_mute=1"
+                ),
+                sinks.events
+        );
+    }
+
+    @Test
+    public void v4l2ClearsForceSpeakerWhenDisablingRoute() {
+        final FakeSinks sinks = new FakeSinks();
+        final QualcommRoutedAudio policy = new QualcommRoutedAudio(
+                sinks.parameters,
+                sinks.frameworkRoute,
+                sinks.forceUse,
+                sinks.volumeGain,
+                sinks.refreshRoute,
+                true,
+                DEVICE_OUT_FM,
+                DEVICE_OUT_SPEAKER,
+                DEVICE_OUT_WIRED_HEADSET,
+                false
+        );
+
+        policy.applyRoute(true, AudioOutput.SPEAKER, true);
+        policy.onInitialRouteApplied(AudioOutput.SPEAKER);
+        assertTrue(sinks.forceSpeakerState);
+
+        sinks.events.clear();
+        policy.applyRoute(false, AudioOutput.SPEAKER, false);
+
+        assertFalse(sinks.forceSpeakerState);
+        assertEquals(
+                Arrays.asList(
+                        "framework:HEADPHONES",
+                        "forceUse:false",
+                        "param:fm_routing=" + DEVICE_OUT_SPEAKER,
+                        "param:handle_fm=" + DEVICE_OUT_SPEAKER
+                ),
+                sinks.events
+        );
     }
 }

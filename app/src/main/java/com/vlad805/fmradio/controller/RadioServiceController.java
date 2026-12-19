@@ -3,6 +3,7 @@ package com.vlad805.fmradio.controller;
 import androidx.annotation.NonNull;
 import com.vlad805.fmradio.enums.Direction;
 import com.vlad805.fmradio.enums.PowerMode;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 
 /**
  * In-process control surface exposed by {@link com.vlad805.fmradio.service.FMService} via its Local Binder.
@@ -29,7 +30,7 @@ public interface RadioServiceController {
 
     void setExtendedSignalInfo(boolean enabled);
 
-    void toggleSpeaker();
+    void setAudioOutput(@NonNull AudioOutput output);
 
     void startRecord();
 

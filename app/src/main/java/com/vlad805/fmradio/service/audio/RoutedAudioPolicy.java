@@ -15,6 +15,9 @@ public interface RoutedAudioPolicy {
 
     void afterOutputChanged(AudioOutput output);
 
+    default void onInitialRouteApplied(AudioOutput output) {
+    }
+
     default int[] getCaptureAudioSources() {
         return new int[]{MediaRecorder.AudioSource.DEFAULT};
     }

@@ -145,4 +145,17 @@ public class RoutingAudioServiceTest {
                 AudioDeviceInfo.TYPE_FM_TUNER
         ));
     }
+
+    @Test
+    public void captureConsumersCheckStopsCaptureOnlyWhenNoConsumersRemain() {
+        // Bluetooth -> startRecord -> switch to wired -> stopRecord (pre-roll off): no consumers left.
+        assertTrue(RoutingAudioService.hasCaptureConsumers(false, false, true));
+        assertTrue(RoutingAudioService.hasCaptureConsumers(false, true, true));
+        assertTrue(RoutingAudioService.hasCaptureConsumers(false, true, false));
+        assertFalse(RoutingAudioService.hasCaptureConsumers(false, false, false));
+
+        // Capture stays alive when either pre-roll or Bluetooth remains active after stopRecord.
+        assertTrue(RoutingAudioService.hasCaptureConsumers(true, false, false));
+        assertTrue(RoutingAudioService.hasCaptureConsumers(false, false, true));
+    }
 }

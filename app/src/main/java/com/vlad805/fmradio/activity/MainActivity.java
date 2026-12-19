@@ -24,7 +24,6 @@ import com.vlad805.fmradio.controller.RadioState;
 import com.vlad805.fmradio.controller.StateListener;
 import com.vlad805.fmradio.controller.StationScanCoordinator;
 import com.vlad805.fmradio.controller.TunerStatus;
-import com.vlad805.fmradio.enums.AudioOutput;
 import com.vlad805.fmradio.enums.Direction;
 import com.vlad805.fmradio.enums.PowerMode;
 import com.vlad805.fmradio.enums.TunerDriver;
@@ -33,6 +32,7 @@ import com.vlad805.fmradio.helper.Toast;
 import com.vlad805.fmradio.helper.TunerDriverDetector;
 import com.vlad805.fmradio.models.FavoriteStation;
 import com.vlad805.fmradio.preferences.BandUtils;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 import com.vlad805.fmradio.view.AudioOutputBottomSheet;
 import com.vlad805.fmradio.view.FavoriteListsBottomSheet;
 import com.vlad805.fmradio.view.FavoritesRecyclerView;
@@ -62,6 +62,7 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
     private RadioPermissionHelper mPermissions;
     private StationScanCoordinator mScanCoordinator;
     private SignalInspectorController mSignalInspector;
+    private AudioOutputBottomSheet mAudioOutputSheet;
 
     private RadioUIView mFrequencyInfo;
     private MainControlsView mControls;
@@ -336,10 +337,25 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
             toggleRecording();
         } else if (id == R.id.btn_audio_output) {
             if (mLastState != null && mLastState.getStatus() == TunerStatus.ENABLED) {
-                final AudioOutput current = mLastState.isForceSpeaker()
-                        ? AudioOutput.SPEAKER
-                        : AudioOutput.HEADPHONES;
-                AudioOutputBottomSheet.show(this, current, selected -> mRadioClient.toggleSpeaker());
+                if (mAudioOutputSheet != null) {
+                    mAudioOutputSheet.dismiss();
+                }
+
+                final AudioOutput current = mLastState.getAudioOutput();
+                mAudioOutputSheet = AudioOutputBottomSheet.show(
+                        this,
+                        current,
+                        selected -> {
+                            if (selected == AudioOutput.BLUETOOTH) {
+                                mPermissions.runWithBluetoothOutputPermission(
+                                        () -> mRadioClient.setAudioOutput(AudioOutput.BLUETOOTH)
+                                );
+                            } else {
+                                mRadioClient.setAudioOutput(selected);
+                            }
+                        },
+                        () -> mAudioOutputSheet = null
+                );
             }
         } else if (id == R.id.btn_settings_menu) {
             showSettingsPopupMenu(view);
@@ -510,8 +526,8 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
                     mControls.updateStereoUi(state.isStereo());
                 }
 
-                if (isInitial || (mode & RadioState.SET_SPEAKER) != 0) {
-                    mControls.updateAudioOutputUi(state.isForceSpeaker());
+                if (isInitial || (mode & RadioState.SET_AUDIO_OUTPUT) != 0) {
+                    updateAudioOutputUi(state.getAudioOutput());
                 }
 
                 if (isInitial || (mode & RadioState.SET_RECORDING) != 0) {
@@ -559,8 +575,8 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
             mControls.updateStereoUi(state.isStereo());
         }
 
-        if ((mode & RadioState.SET_SPEAKER) != 0 || isInitial) {
-            mControls.updateAudioOutputUi(state.isForceSpeaker());
+        if ((mode & RadioState.SET_AUDIO_OUTPUT) != 0 || isInitial) {
+            updateAudioOutputUi(state.getAudioOutput());
         }
 
         if ((mode & RadioState.SET_RECORDING) != 0 || isInitial) {
@@ -570,17 +586,29 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         mSignalInspector.onStateUpdated(state, mode);
     }
 
+    private void updateAudioOutputUi(@NonNull final AudioOutput output) {
+        mControls.updateAudioOutputUi(output);
+
+        if (mAudioOutputSheet != null) {
+            mAudioOutputSheet.updateCurrent(output);
+        }
+    }
+
     private void handleChangingState(final TunerStatus status) {
         mControls.resetPowerSeekingIfNotEnabled(status);
 
         switch (status) {
             case IDLE: {
+                if (mAudioOutputSheet != null) {
+                    mAudioOutputSheet.dismiss();
+                }
+
                 mControls.setEnabledUi(false);
                 mFrequencyInfo.clearMetadata();
                 mFrequencyInfo.showStatus(R.string.status_tuner_stopped);
                 mControls.updateAfUi(null);
                 mControls.updateStereoUi(false);
-                mControls.updateAudioOutputUi(false);
+                mControls.updateAudioOutputUi(AudioOutput.HEADPHONES);
                 mControls.setPlayingMainPlayButton(false);
                 mControls.setEnabledToggleButton(true);
                 break;

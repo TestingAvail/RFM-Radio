@@ -303,6 +303,21 @@
 
         </PreferenceCategory>
 
+        <PreferenceCategory
+            app:iconSpaceReserved="false"
+            app:key="app_group_playback"
+            app:title="@string/pref_app_group_playback">
+
+            <SwitchPreferenceCompat
+                app:defaultValue="true"
+                app:icon="@drawable/ic_headphones"
+                app:key="audio_stop_on_disconnect"
+                app:summaryOff="@string/pref_audio_stop_on_disconnect_off"
+                app:summaryOn="@string/pref_audio_stop_on_disconnect_on"
+                app:title="@string/pref_audio_stop_on_disconnect" />
+
+        </PreferenceCategory>
+
     </PreferenceScreen>
 
     <PreferenceScreen

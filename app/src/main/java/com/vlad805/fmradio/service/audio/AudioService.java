@@ -2,6 +2,8 @@ package com.vlad805.fmradio.service.audio;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -10,6 +12,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.vlad805.fmradio.Storage;
 import com.vlad805.fmradio.service.recording.IAudioRecordable;
 import com.vlad805.fmradio.service.recording.PcmFormat;
@@ -24,6 +30,8 @@ import static com.vlad805.fmradio.Utils.sleep;
  * vlad805 (c) 2019
  */
 public abstract class AudioService implements IAudioRecordable {
+	protected static final String TAG = "rfm/audio";
+
 	protected final AudioManager mAudioManager;
 
 	protected int mSampleRate = 44100; // Default = 8000 (Max with AMR)
@@ -40,20 +48,71 @@ public abstract class AudioService implements IAudioRecordable {
 	/** Preference value deferred until the active recording is stopped. */
 	private Integer mPendingPreRollSeconds;
 
+	public interface OnOutputChangedListener {
+		void onOutputChanged(AudioOutput output);
+	}
+
+	public interface OnDisconnectStopListener {
+		void onDisconnectStopRequested();
+	}
+
+	interface DeviceSnapshotProvider {
+		@NonNull
+		AudioRouteController.ConnectedDevices snapshot();
+	}
+
+	protected final AudioRouteController mRouteController;
+	private final DeviceSnapshotProvider mDeviceSnapshotProvider;
+
 	/** Brief silent track that registers the app as the active media-button player on Android 12+. */
 	private AudioTrack mPlaybackActivityTrack;
 	private Handler mPlaybackKeeperHandler;
 	private final Runnable mStopPlaybackKeeper = this::stopPlaybackActivityKeeper;
+	private volatile OnOutputChangedListener mOnOutputChangedListener;
+	private volatile OnDisconnectStopListener mOnDisconnectStopListener;
+	private boolean mDeviceCallbackRegistered = false;
+	private Handler mDeviceCallbackHandler;
+
+	// Both callbacks intentionally ignore the delta arrays and re-read a full output-device
+	// snapshot. Android fires an initial burst of onAudioDevicesAdded() right after registration
+	// and reports separate input/output entries for wired headsets; diffing full snapshots in
+	// AudioRouteController prevents spurious route switches.
+	private final AudioDeviceCallback mAudioDeviceCallback = new AudioDeviceCallback() {
+		@Override
+		public void onAudioDevicesAdded(final AudioDeviceInfo[] addedDevices) {
+			onAudioDevicesUpdated();
+		}
+
+		@Override
+		public void onAudioDevicesRemoved(final AudioDeviceInfo[] removedDevices) {
+			onAudioDevicesUpdated();
+		}
+	};
 
 	public AudioService(final Context context) {
 		this(
 				(AudioManager) context.getSystemService(Context.AUDIO_SERVICE),
-				Storage.get(context).getRecordingPreRollSeconds()
+				Storage.get(context).getRecordingPreRollSeconds(),
+				Storage.get(context).getAudioDisconnectBehavior(),
+				null
 		);
 	}
 
 	public AudioService(final AudioManager audioManager, final int preRollSeconds) {
+		this(audioManager, preRollSeconds, AudioRouteController.DisconnectBehavior.STOP_PLAYBACK, null);
+	}
+
+	AudioService(
+			@Nullable final AudioManager audioManager,
+			final int preRollSeconds,
+			@NonNull final AudioRouteController.DisconnectBehavior disconnectBehavior,
+			@Nullable final DeviceSnapshotProvider snapshotProvider
+	) {
 		mAudioManager = audioManager;
+		mDeviceSnapshotProvider = snapshotProvider != null
+				? snapshotProvider
+				: () -> AudioOutputDevices.snapshot(audioManager);
+		mRouteController = new AudioRouteController(mDeviceSnapshotProvider.snapshot(), disconnectBehavior);
 		mPreRollSeconds = Math.max(0, preRollSeconds);
 		mPcmSession = createPcmSession(mPreRollSeconds);
 	}
@@ -126,15 +185,189 @@ public abstract class AudioService implements IAudioRecordable {
 	/**
 	 * @return Current FM audio output route.
 	 */
+	@NonNull
 	public AudioOutput getOutput() {
-		return AudioOutput.HEADPHONES;
+		return mRouteController.getCurrentOutput();
 	}
 
 	/**
 	 * Update FM output route when user switches output device.
 	 */
-	public void setOutput(final AudioOutput output) {
-		// Default implementation does nothing.
+	public final void setOutput(@Nullable final AudioOutput output) {
+		if (output == null) {
+			return;
+		}
+
+		final AudioRouteController.ConnectedDevices snapshot = snapshotConnectedDevices();
+		final AudioRouteController.Decision decision = mRouteController.onUserSelect(output, snapshot);
+
+		if (
+				decision.action == AudioRouteController.Decision.Action.APPLY_OUTPUT &&
+				decision.targetOutput != null
+		) {
+			executeRouteChange(decision.targetOutput, decision.previousOutput);
+		} else {
+			notifyOutputChanged(mRouteController.getCurrentOutput());
+		}
+	}
+
+	public final void setDisconnectBehavior(@NonNull final AudioRouteController.DisconnectBehavior behavior) {
+		mRouteController.setDisconnectBehavior(behavior);
+	}
+
+	public void setOnOutputChangedListener(@Nullable final OnOutputChangedListener listener) {
+		mOnOutputChangedListener = listener;
+	}
+
+	public void setOnDisconnectStopListener(@Nullable final OnDisconnectStopListener listener) {
+		mOnDisconnectStopListener = listener;
+	}
+
+	protected boolean isAudioActive() {
+		return false;
+	}
+
+	protected boolean applyAudioOutput(
+			@NonNull final AudioOutput target,
+			@Nullable final AudioOutput previous
+	) {
+		return true;
+	}
+
+	@NonNull
+	protected final AudioRouteController.ConnectedDevices snapshotConnectedDevices() {
+		return mDeviceSnapshotProvider.snapshot();
+	}
+
+	@NonNull
+	protected final AudioOutput resolvePlaybackStartOutput() {
+		final AudioRouteController.Decision decision = mRouteController.onPlaybackStart(snapshotConnectedDevices());
+
+		return decision.targetOutput != null
+				? decision.targetOutput
+				: AudioOutput.SPEAKER;
+	}
+
+	protected final void registerAudioDeviceCallback() {
+		if (mDeviceCallbackRegistered || mAudioManager == null) {
+			return;
+		}
+
+		if (mDeviceCallbackHandler == null) {
+			mDeviceCallbackHandler = new Handler(Looper.getMainLooper());
+		}
+
+		mAudioManager.registerAudioDeviceCallback(mAudioDeviceCallback, mDeviceCallbackHandler);
+		mDeviceCallbackRegistered = true;
+	}
+
+	protected final void unregisterAudioDeviceCallback() {
+		if (!mDeviceCallbackRegistered || mAudioManager == null) {
+			return;
+		}
+
+		try {
+			mAudioManager.unregisterAudioDeviceCallback(mAudioDeviceCallback);
+		} catch (final Throwable t) {
+			Log.w(TAG, "unregisterAudioDeviceCallback failed", t);
+		}
+
+		mDeviceCallbackRegistered = false;
+	}
+
+	/**
+	 * Recovers from unexpected FM PCM capture loss while streaming over Bluetooth.
+	 * Called from the background capture thread, so the rollback is marshaled onto the
+	 * main thread to stay serialized with user switches and {@link AudioDeviceCallback}.
+	 */
+	protected final void handleBluetoothCaptureLost() {
+		final Runnable recover = () -> {
+			if (!isAudioActive() || mRouteController.getCurrentOutput() != AudioOutput.BLUETOOTH) {
+				return;
+			}
+
+			final AudioOutput fallback = mRouteController.onApplyFailed(null, snapshotConnectedDevices());
+			applyAudioOutput(fallback, AudioOutput.BLUETOOTH);
+			notifyOutputChanged(fallback);
+		};
+
+		if (mDeviceCallbackHandler != null) {
+			mDeviceCallbackHandler.post(recover);
+		} else {
+			recover.run();
+		}
+	}
+
+	void onAudioDevicesUpdated() {
+		if (!isAudioActive()) {
+			return;
+		}
+
+		final AudioRouteController.Decision decision = mRouteController.onDevicesChanged(snapshotConnectedDevices());
+
+		if (decision.action == AudioRouteController.Decision.Action.STOP_PLAYBACK) {
+			logInfo("Active headset disconnected; requesting FM playback stop");
+			notifyDisconnectStopRequested();
+			return;
+		}
+
+		if (
+				decision.action == AudioRouteController.Decision.Action.APPLY_OUTPUT &&
+				decision.targetOutput != null
+		) {
+			logInfo("Audio devices changed; switching output " + decision.previousOutput + " -> " + decision.targetOutput);
+			executeRouteChange(decision.targetOutput, decision.previousOutput);
+		}
+	}
+
+	/**
+	 * Applies a route transition to the concrete audio backend and synchronizes listeners.
+	 * If applying {@code target} fails (for example, Bluetooth PCM capture fails after the
+	 * hardware path was already muted), rolls back to a valid hardware route and re-applies
+	 * it so playback does not stay stuck muted.
+	 */
+	private void executeRouteChange(
+			@NonNull final AudioOutput target,
+			@Nullable final AudioOutput previous
+	) {
+		final boolean applied = applyAudioOutput(target, previous);
+
+		if (!applied) {
+			final AudioOutput reverted = mRouteController.onApplyFailed(previous, snapshotConnectedDevices());
+
+			if (isAudioActive()) {
+				applyAudioOutput(reverted, target);
+			}
+
+			notifyOutputChanged(reverted);
+			return;
+		}
+
+		notifyOutputChanged(target);
+	}
+
+	private static void logInfo(final String message) {
+		try {
+			Log.i(TAG, message);
+		} catch (final RuntimeException ignored) {
+			// Host JVM unit tests run against unmocked android.util.Log stubs.
+		}
+	}
+
+	protected final void notifyOutputChanged(@NonNull final AudioOutput output) {
+		final OnOutputChangedListener listener = mOnOutputChangedListener;
+
+		if (listener != null) {
+			listener.onOutputChanged(output);
+		}
+	}
+
+	private void notifyDisconnectStopRequested() {
+		final OnDisconnectStopListener listener = mOnDisconnectStopListener;
+
+		if (listener != null) {
+			listener.onDisconnectStopRequested();
+		}
 	}
 
 	/**
@@ -216,6 +449,14 @@ public abstract class AudioService implements IAudioRecordable {
 
 			track.write(new byte[byteCount], 0, byteCount);
 			track.setVolume(0f);
+
+			// Pin the silent pulse to a local output so it never wakes up Bluetooth A2DP
+			// or disrupts Qualcomm's wired/speaker FM route when BT headphones are connected.
+			final AudioDeviceInfo localDevice = AudioOutputDevices.findLocalOutputDevice(mAudioManager);
+
+			if (localDevice != null) {
+				track.setPreferredDevice(localDevice);
+			}
 			track.play();
 			mPlaybackActivityTrack = track;
 			if (mPlaybackKeeperHandler == null) {
@@ -223,7 +464,7 @@ public abstract class AudioService implements IAudioRecordable {
 			}
 			mPlaybackKeeperHandler.postDelayed(mStopPlaybackKeeper, durationMs + 50L);
 		} catch (final Throwable t) {
-			Log.w("rfm/audio", "Silent pulse failed; headset media keys may not route", t);
+			Log.w(TAG, "Silent pulse failed; headset media keys may not route", t);
 			if (track != null) {
 				track.release();
 			}

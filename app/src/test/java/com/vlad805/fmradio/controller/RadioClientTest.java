@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 
 import com.vlad805.fmradio.enums.Direction;
 import com.vlad805.fmradio.enums.PowerMode;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -57,7 +58,7 @@ public class RadioClientTest {
         client.setFrequency(98500);
         client.jump(Direction.UP);
         client.setPowerMode(PowerMode.NORMAL);
-        client.toggleSpeaker();
+        client.setAudioOutput(AudioOutput.SPEAKER);
         assertTrue(controller.commands.isEmpty());
 
         // Complete binding
@@ -74,7 +75,7 @@ public class RadioClientTest {
 
         // Queued commands executed in exact FIFO order
         assertEquals(
-                Arrays.asList("enable", "setFrequency:98500", "jump:UP", "setPowerMode:normal", "toggleSpeaker"),
+                Arrays.asList("enable", "setFrequency:98500", "jump:UP", "setPowerMode:normal", "setAudioOutput:SPEAKER"),
                 controller.commands
         );
 
@@ -91,7 +92,7 @@ public class RadioClientTest {
                         "setFrequency:98500",
                         "jump:UP",
                         "setPowerMode:normal",
-                        "toggleSpeaker",
+                        "setAudioOutput:SPEAKER",
                         "hwSeek:DOWN",
                         "startRecord",
                         "stopRecord",
@@ -245,8 +246,8 @@ public class RadioClientTest {
         }
 
         @Override
-        public void toggleSpeaker() {
-            commands.add("toggleSpeaker");
+        public void setAudioOutput(@NonNull final AudioOutput output) {
+            commands.add("setAudioOutput:" + output.name());
         }
 
         @Override

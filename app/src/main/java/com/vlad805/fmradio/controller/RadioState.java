@@ -3,6 +3,7 @@ package com.vlad805.fmradio.controller;
 import androidx.annotation.NonNull;
 
 import com.vlad805.fmradio.models.RtPlusInfo;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 import com.vlad805.fmradio.service.fm.RadioStatePatch;
 
 import java.util.Arrays;
@@ -23,7 +24,7 @@ public final class RadioState {
     public static final int SET_PI = 1 << 5;
     public static final int SET_STEREO = 1 << 6;
     public static final int SET_RECORDING = 1 << 7;
-    public static final int SET_SPEAKER = 1 << 8;
+    public static final int SET_AUDIO_OUTPUT = 1 << 8;
     public static final int SET_COUNTRY = 1 << 9;
     public static final int SET_RMSSI = 1 << 10;
     public static final int SET_RT_PLUS = 1 << 11;
@@ -56,7 +57,7 @@ public final class RadioState {
             SET_RT_PLUS |
             SET_AF |
             SET_RECORDING |
-            SET_SPEAKER;
+            SET_AUDIO_OUTPUT;
 
     public static final int RMSSI_UNKNOWN = Integer.MIN_VALUE;
     public static final int SINR_UNKNOWN = Integer.MIN_VALUE;
@@ -118,8 +119,8 @@ public final class RadioState {
     // Effective recording start timestamp, shifted back by included pre-roll
     private long recordingStarted = -1L;
 
-    // Outputting sound from speakers
-    private boolean forceSpeaker = false;
+    // Active audio output route
+    private AudioOutput audioOutput = AudioOutput.HEADPHONES;
 
     public RadioState() {
 
@@ -364,9 +365,9 @@ public final class RadioState {
         return SET_RECORDING;
     }
 
-    public int applyForceSpeaker(final boolean forceSpeaker) {
-        this.forceSpeaker = forceSpeaker;
-        return SET_SPEAKER;
+    public int applyAudioOutput(@NonNull final AudioOutput output) {
+        this.audioOutput = output;
+        return SET_AUDIO_OUTPUT;
     }
 
     public boolean isStereo() {
@@ -418,12 +419,9 @@ public final class RadioState {
         this.recordingStarted = recordingStarted;
     }
 
-    public boolean isForceSpeaker() {
-        return forceSpeaker;
-    }
-
-    void setForceSpeaker(boolean forceSpeaker) {
-        this.forceSpeaker = forceSpeaker;
+    @NonNull
+    public AudioOutput getAudioOutput() {
+        return audioOutput;
     }
 
     @Override

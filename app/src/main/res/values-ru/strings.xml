@@ -52,6 +52,7 @@
 	<string name="pref_header_app">Приложение</string>
 	<string name="pref_app_group_appearance">Внешний вид</string>
 	<string name="pref_app_group_startup">Запуск</string>
+	<string name="pref_app_group_playback">Воспроизведение</string>
 	<string name="pref_header_info">Информация</string>
 	<string name="pref_header_notifications">Уведомления</string>
 	<string name="pref_header_recording">Запись эфира</string>
@@ -188,6 +189,9 @@
 	<string name="pref_tuner_notch_filter_auto">Авто</string>
 	<string name="pref_tuner_notch_filter_low">Нижний (Low)</string>
 	<string name="pref_tuner_notch_filter_high">Верхний (High)</string>
+	<string name="pref_audio_stop_on_disconnect">Останавливать при отключении наушников</string>
+	<string name="pref_audio_stop_on_disconnect_on">Выключать радио при отключении активных наушников. Если отключился Bluetooth, а проводные подключены, звук перейдёт на них</string>
+	<string name="pref_audio_stop_on_disconnect_off">Переключать звук на динамик при отключении активных наушников. Если отключился Bluetooth, а проводные подключены, звук перейдёт на них</string>
 	<string name="pref_tuner_signal_threshold">Чувствительность поиска</string>
 	<string name="pref_tuner_signal_threshold_very_weak">Максимальная (очень слабые станции)</string>
 	<string name="pref_tuner_signal_threshold_weak">Высокая (по умолчанию)</string>
@@ -221,6 +225,9 @@
 	<string name="menu_output">Вывод звука</string>
 	<string name="menu_output_headphones">Наушники</string>
 	<string name="menu_output_speaker">Динамик</string>
+	<string name="menu_output_bluetooth">Bluetooth</string>
+	<string name="bluetooth_permission_required_title">Требуется разрешение на микрофон</string>
+	<string name="bluetooth_permission_required">Для вывода звука на Bluetooth требуется разрешение на микрофон</string>
 	<string name="menu_more_options">Ещё</string>
 	<string name="scan_stations_error_tuner_not_enabled">Включите тюнер для поиска станций.</string>
 	<string name="scan_stations_failed">Не удалось выполнить сканирование станций.</string>

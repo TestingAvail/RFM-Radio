@@ -125,6 +125,23 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
             return;
         }
 
+        if (enabled && output == AudioOutput.BLUETOOTH) {
+            mFrameworkRouteSink.applyFrameworkRoute(AudioOutput.BLUETOOTH);
+            clearForceSpeakerIfNeeded();
+            final String fmStatus = mParameterSink.getParameters("fm_status");
+
+            logDebug("applyRoute(BLUETOOTH): fm_status=" + fmStatus);
+            sendAudioParameter("fm_mute", 1);
+
+            if (!isFmStatusActive(fmStatus)) {
+                final int captureRoute = mDeviceOutWiredHeadset | mDeviceOutFm;
+                sendAudioParameter("fm_routing", captureRoute);
+                sendAudioParameter("handle_fm", captureRoute);
+                sendAudioParameter("fm_mute", 1);
+            }
+            return;
+        }
+
         final boolean speaker = output == AudioOutput.SPEAKER;
         final int routeDevice = speaker ? mDeviceOutSpeaker : mDeviceOutWiredHeadset;
         final int volumeDeviceType = speaker
@@ -145,7 +162,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
             // RFM therefore uses fm_mute as a separate guard across the framework/PAL
             // hand-off, then restores the selected output's gain before unmuting.
             sendAudioParameter("fm_mute", 1);
-            mFrameworkRouteSink.applyFrameworkRoute(output);
+            mFrameworkRouteSink.applyFrameworkRoute(enabled ? output : AudioOutput.HEADPHONES);
 
             if (enabled) {
                 if (mUseForceUse) {
@@ -167,7 +184,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
                 sendAudioParameter("fm_mute", 0);
             } else {
                 // Match the stock stop lifecycle: clear the FM use case with handle_fm.
-                mSonyForceUseOutputInRoute = null;
+                clearForceSpeakerIfNeeded();
                 sendAudioParameter("handle_fm", routeDevice);
             }
 
@@ -175,7 +192,7 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
         }
 
         // Preserve the existing framework-first behavior on non-Sony devices.
-        mFrameworkRouteSink.applyFrameworkRoute(output);
+        mFrameworkRouteSink.applyFrameworkRoute(enabled ? output : AudioOutput.HEADPHONES);
 
         if (enabled) {
             final String fmStatus = mParameterSink.getParameters("fm_status");
@@ -195,13 +212,14 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
             return;
         }
 
+        clearForceSpeakerIfNeeded();
         sendAudioParameter("fm_routing", route);
         sendAudioParameter("handle_fm", route);
     }
 
     @Override
     public void onMusicVolumeChanged(final AudioOutput output) {
-        if (mParameterSink == null) {
+        if (mParameterSink == null || output == AudioOutput.BLUETOOTH) {
             return;
         }
         final int device = output == AudioOutput.SPEAKER
@@ -222,14 +240,33 @@ public final class QualcommRoutedAudio implements RoutedAudioPolicy {
     @Override
     public void afterOutputChanged(final AudioOutput output) {
         mRefreshAudioRoute.run();
+        applyForceUseIfNeeded(output);
+    }
+
+    @Override
+    public void onInitialRouteApplied(final AudioOutput output) {
+        applyForceUseIfNeeded(output);
+    }
+
+    private void applyForceUseIfNeeded(final AudioOutput output) {
+        if (!mUseForceUse) {
+            return;
+        }
+
+        if (mUseSonyPalSequence && mSonyForceUseOutputInRoute == output) {
+            // Force-use was already changed inside applyRoute, while FM was muted.
+            mSonyForceUseOutputInRoute = null;
+        } else {
+            mForceUseSink.setForceSpeaker(output == AudioOutput.SPEAKER);
+            mSonyForceUseOutputInRoute = null;
+        }
+    }
+
+    private void clearForceSpeakerIfNeeded() {
+        mSonyForceUseOutputInRoute = null;
+
         if (mUseForceUse) {
-            if (mUseSonyPalSequence && mSonyForceUseOutputInRoute == output) {
-                // Force-use was already changed inside applyRoute, while FM was muted.
-                mSonyForceUseOutputInRoute = null;
-            } else {
-                mForceUseSink.setForceSpeaker(output == AudioOutput.SPEAKER);
-                mSonyForceUseOutputInRoute = null;
-            }
+            mForceUseSink.setForceSpeaker(false);
         }
     }
 

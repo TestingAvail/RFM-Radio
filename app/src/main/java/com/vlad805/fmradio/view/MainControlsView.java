@@ -31,6 +31,7 @@ import com.vlad805.fmradio.controller.RadioState;
 import com.vlad805.fmradio.controller.TunerStatus;
 import com.vlad805.fmradio.enums.TunerDriver;
 import com.vlad805.fmradio.helper.TunerDriverDetector;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -156,7 +157,7 @@ public final class MainControlsView {
 
         updateAfUi(null);
         updateStereoUi(false);
-        updateAudioOutputUi(false);
+        updateAudioOutputUi(AudioOutput.HEADPHONES);
     }
 
     public void setLastState(@Nullable final RadioState state) {
@@ -177,15 +178,37 @@ public final class MainControlsView {
         }
     }
 
-    public void updateAudioOutputUi(final boolean forceSpeaker) {
+    public void updateAudioOutputUi(@NonNull final AudioOutput output) {
         if (mBtnAudioOutput == null) {
             return;
         }
 
-        mBtnAudioOutput.setIconResource(forceSpeaker ? R.drawable.ic_speaker : R.drawable.ic_headphones);
-        mBtnAudioOutput.setContentDescription(mContext.getString(
-                forceSpeaker ? R.string.menu_output_speaker : R.string.menu_output_headphones
-        ));
+        final int iconRes;
+        final int descRes;
+
+        switch (output) {
+            case SPEAKER: {
+                iconRes = R.drawable.ic_speaker;
+                descRes = R.string.menu_output_speaker;
+                break;
+            }
+
+            case BLUETOOTH: {
+                iconRes = R.drawable.ic_bluetooth;
+                descRes = R.string.menu_output_bluetooth;
+                break;
+            }
+
+            case HEADPHONES:
+            default: {
+                iconRes = R.drawable.ic_headphones;
+                descRes = R.string.menu_output_headphones;
+                break;
+            }
+        }
+
+        mBtnAudioOutput.setIconResource(iconRes);
+        mBtnAudioOutput.setContentDescription(mContext.getString(descRes));
     }
 
     public void updateStereoUi(final boolean isStereo) {

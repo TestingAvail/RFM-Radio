@@ -11,6 +11,7 @@ import androidx.preference.PreferenceManager;
 import com.vlad805.fmradio.enums.AppTheme;
 import com.vlad805.fmradio.enums.RdsCtDisplayMode;
 import com.vlad805.fmradio.enums.RecordingFormat;
+import com.vlad805.fmradio.service.audio.AudioRouteController;
 
 /**
  * Typed settings wrapper around the application's default {@link SharedPreferences}.
@@ -32,6 +33,7 @@ public final class Storage {
 		public static final String TUNER_SOFT_MUTE = "tuner_soft_mute";
 		public static final String TUNER_NOTCH_FILTER = "tuner_notch_filter";
 		public static final String TUNER_SIGNAL_THRESHOLD = "tuner_signal_threshold";
+		public static final String AUDIO_STOP_ON_DISCONNECT = "audio_stop_on_disconnect";
 
 		public static final String RDS_AUTO_AF = "rds_auto_af";
 		public static final String RDS_CT_DISPLAY = "rds_ct_display";
@@ -85,6 +87,7 @@ public final class Storage {
 		static final int TUNER_NOTCH_FILTER = DEFAULT_NOTCH_FILTER;
 		static final String TUNER_SIGNAL_THRESHOLD = DEFAULT_SIGNAL_THRESHOLD;
 		static final boolean TUNER_POWER_MODE = false;
+		static final boolean AUDIO_STOP_ON_DISCONNECT = true;
 
 		static final boolean RDS_AUTO_AF = false;
 		static final RdsCtDisplayMode RDS_CT_DISPLAY = RdsCtDisplayMode.TIME_ONLY;
@@ -194,6 +197,17 @@ public final class Storage {
 
 	public boolean isLowPowerMode() {
 		return getPrefBoolean(Key.TUNER_POWER_MODE, Default.TUNER_POWER_MODE);
+	}
+
+	public boolean isStopOnHeadsetDisconnect() {
+		return getPrefBoolean(Key.AUDIO_STOP_ON_DISCONNECT, Default.AUDIO_STOP_ON_DISCONNECT);
+	}
+
+	@NonNull
+	public AudioRouteController.DisconnectBehavior getAudioDisconnectBehavior() {
+		return isStopOnHeadsetDisconnect()
+				? AudioRouteController.DisconnectBehavior.STOP_PLAYBACK
+				: AudioRouteController.DisconnectBehavior.SWITCH_TO_SPEAKER;
 	}
 
 	// --- RDS preferences (UI-bound) ---

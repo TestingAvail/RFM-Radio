@@ -13,6 +13,7 @@ import com.vlad805.fmradio.Storage;
 import com.vlad805.fmradio.enums.Direction;
 import com.vlad805.fmradio.enums.PowerMode;
 import com.vlad805.fmradio.service.FMService;
+import com.vlad805.fmradio.service.audio.AudioOutput;
 
 import java.util.ArrayDeque;
 import java.util.Queue;
@@ -175,8 +176,8 @@ public final class RadioClient {
         executeOrEnqueue(controller -> controller.setExtendedSignalInfo(enabled));
     }
 
-    public void toggleSpeaker() {
-        executeOrEnqueue(RadioServiceController::toggleSpeaker);
+    public void setAudioOutput(@NonNull final AudioOutput output) {
+        executeOrEnqueue(controller -> controller.setAudioOutput(output));
     }
 
     public void startRecord() {

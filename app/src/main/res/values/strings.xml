@@ -60,6 +60,7 @@
 	<string name="pref_header_app">Application</string>
 	<string name="pref_app_group_appearance">Appearance</string>
 	<string name="pref_app_group_startup">Startup</string>
+	<string name="pref_app_group_playback">Playback</string>
 	<string name="pref_header_info">Info</string>
 	<string name="pref_tuner_spacing">Spacing</string>
 	<string name="pref_app_auto_startup">Autostart</string>
@@ -193,6 +194,9 @@
 	<string name="pref_tuner_notch_filter_auto">Auto</string>
 	<string name="pref_tuner_notch_filter_low">Low</string>
 	<string name="pref_tuner_notch_filter_high">High</string>
+	<string name="pref_audio_stop_on_disconnect">Stop when headphones disconnect</string>
+	<string name="pref_audio_stop_on_disconnect_on">Turn off radio when the active headset disconnects. If Bluetooth disconnects while wired headphones are connected, audio switches to wired</string>
+	<string name="pref_audio_stop_on_disconnect_off">Switch audio to speaker when the active headset disconnects. If Bluetooth disconnects while wired headphones are connected, audio switches to wired</string>
 	<string name="pref_tuner_signal_threshold">Seek sensitivity</string>
 	<string name="pref_tuner_signal_threshold_very_weak">Maximum (very weak stations)</string>
 	<string name="pref_tuner_signal_threshold_weak">High (default)</string>
@@ -223,6 +227,9 @@
 	<string name="menu_output">Audio output</string>
 	<string name="menu_output_headphones">Headphones</string>
 	<string name="menu_output_speaker">Speaker</string>
+	<string name="menu_output_bluetooth">Bluetooth</string>
+	<string name="bluetooth_permission_required_title">Microphone permission required</string>
+	<string name="bluetooth_permission_required">Microphone permission is required for Bluetooth audio output</string>
 	<string name="menu_more_options">More options</string>
 	<string name="scan_stations_error_tuner_not_enabled">Can\'t search when the tuner is off.</string>
 	<string name="scan_stations_failed">Station scan failed.</string>

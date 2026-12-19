@@ -1,11 +1,16 @@
 package com.vlad805.fmradio.service.audio;
 
 import android.content.Context;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.vlad805.fmradio.helper.Audio;
 import com.vlad805.fmradio.service.fm.RecordError;
 import com.vlad805.fmradio.service.recording.IFMRecorder;
@@ -15,17 +20,15 @@ import com.vlad805.fmradio.service.recording.PcmFormat;
  * vlad805 (c) 2019
  */
 public class LightAudioService extends AudioService {
-	private static final String TAG = "rfm/audio";
 	private Thread mThread;
 
 	private AudioTrack mAudioTrack;
 	private AudioRecord mAudioRecorder;
 
-	private boolean mIsActive = false;
+	private volatile boolean mIsActive = false;
 	private final boolean mUseForceUse;
 	private final Runnable mRefreshAudioRoute;
 	private final QualcommRoutedAudio.ForceUseSink mForceUseSink;
-	private AudioOutput mOutput = AudioOutput.HEADPHONES;
 
 	public LightAudioService(final Context context) {
 		this(context, true, () -> {});
@@ -62,7 +65,12 @@ public class LightAudioService extends AudioService {
 			final Runnable refreshAudioRoute,
 			final QualcommRoutedAudio.ForceUseSink forceUseSink
 	) {
-		super(null, 0);
+		super(
+				null,
+				0,
+				AudioRouteController.DisconnectBehavior.STOP_PLAYBACK,
+				() -> new AudioRouteController.ConnectedDevices(true, false)
+		);
 		mUseForceUse = useForceUse;
 		mRefreshAudioRoute = refreshAudioRoute != null ? refreshAudioRoute : () -> {};
 		mForceUseSink = forceUseSink;
@@ -74,23 +82,38 @@ public class LightAudioService extends AudioService {
 	}
 
 	@Override
-	public AudioOutput getOutput() {
-		if (mUseForceUse) {
-			final Boolean forced = mForceUseSink.queryForceSpeakerState();
-			if (forced != null) {
-				return forced ? AudioOutput.SPEAKER : AudioOutput.HEADPHONES;
-			}
-		}
-		return mOutput;
+	protected boolean isAudioActive() {
+		return mIsActive;
 	}
 
 	@Override
-	public void setOutput(final AudioOutput output) {
-		mOutput = output;
-		mRefreshAudioRoute.run();
-		if (mUseForceUse) {
-			mForceUseSink.setForceSpeaker(output == AudioOutput.SPEAKER);
+	protected boolean applyAudioOutput(
+			@NonNull final AudioOutput target,
+			@Nullable final AudioOutput previous
+	) {
+		if (target == AudioOutput.BLUETOOTH && AudioOutputDevices.findBluetoothOutputDevice(mAudioManager) == null) {
+			return false;
 		}
+
+		applyTrackRoute(target);
+		mRefreshAudioRoute.run();
+
+		if (mUseForceUse) {
+			mForceUseSink.setForceSpeaker(target == AudioOutput.SPEAKER);
+		}
+
+		return true;
+	}
+
+	private void applyTrackRoute(@NonNull final AudioOutput output) {
+		final AudioTrack track = mAudioTrack;
+
+		if (track == null || mAudioManager == null) {
+			return;
+		}
+
+		final AudioDeviceInfo preferred = AudioOutputDevices.findOutputDevice(mAudioManager, output);
+		track.setPreferredDevice(preferred);
 	}
 
 	@Override
@@ -99,7 +122,15 @@ public class LightAudioService extends AudioService {
 			return;
 		}
 
+		final AudioOutput initialOutput = resolvePlaybackStartOutput();
 		mIsActive = true;
+		registerAudioDeviceCallback();
+
+		if (mUseForceUse) {
+			mForceUseSink.setForceSpeaker(initialOutput == AudioOutput.SPEAKER);
+		}
+
+		notifyOutputChanged(initialOutput);
 		mThread = new Thread(mReadWrite);
 		mThread.start();
 	}
@@ -111,9 +142,17 @@ public class LightAudioService extends AudioService {
 		}
 
 		mIsActive = false;
+		unregisterAudioDeviceCallback();
+		mRouteController.onPlaybackStop();
+
+		if (mUseForceUse) {
+			mForceUseSink.setForceSpeaker(false);
+		}
+
 		if (mThread != null) {
 			mThread.interrupt();
 		}
+
 		closeAll();
 	}
 
@@ -164,6 +203,8 @@ public class LightAudioService extends AudioService {
 			closeAll();
 			return;
 		}
+
+		applyTrackRoute(getOutput());
 
 		mAudioRecorder = getAudioRecorder();
 		if (mAudioRecorder == null) {

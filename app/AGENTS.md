@@ -74,11 +74,23 @@ Key flows:
   `DISABLE`; `V4L2_QCOM` starts on `ENABLED` and stops on `DISABLED`/teardown;
   `NONE` creates no hardware audio). Pre-roll preference and current RDS
   snapshot are applied at attachment.
-- `toggleSpeaker()` switches `AudioOutput` (`HEADPHONES`/`SPEAKER`) through
-  `AudioService` (`getOutput()` / `setOutput()`) and updates `mState`
-  (`SET_SPEAKER`); route-specific side effects (`FOR_MEDIA` on V4L2,
-  `refreshAudioRoute()` Slimbus restart on `HCI_QCOM`) live in the selected audio
-  path/policy.
+- `setAudioOutput(AudioOutput)` switches `AudioOutput` (`HEADPHONES` /
+  `SPEAKER` / `BLUETOOTH`) through `AudioService` (`getOutput()` /
+  `setOutput()`) and updates `mState` (`SET_AUDIO_OUTPUT`). All output route
+  decisions live in `AudioRouteController` (owned by `AudioService` for both
+  `RoutingAudioService` and `LightAudioService`): playback start resolves the
+  initial route from `AudioOutputDevices.snapshot()` (`HEADPHONES` when wired
+  headphones are plugged in, else `SPEAKER`), plugging wired headphones switches
+  `SPEAKER -> HEADPHONES` (leaving `BLUETOOTH` untouched when wires act as an
+  antenna), Bluetooth disconnect with wired headphones still plugged in falls
+  back to `HEADPHONES`, and disconnect with no remaining headset obeys the live
+  `audio_stop_on_disconnect` preference (`STOP_PLAYBACK` calls `FMService.disable()`,
+  `SWITCH_TO_SPEAKER` falls back to speaker). `BLUETOOTH`
+  mutes the hardware FM output path and reuses `RoutingAudioService`'s
+  `TYPE_FM_TUNER` PCM capture loop to stream into `BluetoothPcmBridge`
+  (`AudioTrack` with `setPreferredDevice`). Route-specific side effects
+  (`FOR_MEDIA` on V4L2, `refreshAudioRoute()` Slimbus restart on `HCI_QCOM`)
+  live in the selected audio path/policy.
 - Unexpected native exit → `FMEventCallback.onUnexpectedExit(exitCode)` →
   marshaled to main thread in `FMService` → `EventListener.onTunerError(...)` +
   `stopPlaybackSession(false)`.

@@ -16,6 +16,8 @@ import android.os.Environment;
 import android.os.SystemClock;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.RequiresPermission;
 import androidx.core.content.ContextCompat;
 import androidx.media.VolumeProviderCompat;
@@ -32,8 +34,6 @@ import java.io.IOException;
  * No AudioRecord bridge is needed here.
  */
 public class RoutingAudioService extends AudioService {
-	private static final String TAG = "rfm/audio";
-
 	// Values from @hide Android API
 	private static final String ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
 	private static final String EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
@@ -48,8 +48,8 @@ public class RoutingAudioService extends AudioService {
 	private final RoutedAudioPolicy mPolicy;
 	private boolean mIsActive = false;
 	private boolean mVolumeListenerRegistered = false;
-	private AudioOutput mOutput = AudioOutput.HEADPHONES;
 	private volatile RemoteVolumeHost mRemoteVolumeHost;
+	private volatile BluetoothPcmBridge mBluetoothBridge;
 
 	/** Guards capture lifecycle without colliding with AudioService monitor. */
 	private final Object mCaptureLock = new Object();
@@ -63,9 +63,6 @@ public class RoutingAudioService extends AudioService {
 	/** Destination recorder used by the current recording request. */
 	private volatile IFMRecorder mPcmRecorder;
 
-	/** Whether the current record action had to start an on-demand FM capture. */
-	private boolean mCaptureStartedForRecording;
-
 	private final BroadcastReceiver mVolumeReceiver = new BroadcastReceiver() {
 		@Override
 		public void onReceive(final Context context, final Intent intent) {
@@ -78,7 +75,7 @@ public class RoutingAudioService extends AudioService {
 				return;
 			}
 
-			mPolicy.onMusicVolumeChanged(mOutput);
+			mPolicy.onMusicVolumeChanged(getOutput());
 		}
 	};
 
@@ -93,18 +90,30 @@ public class RoutingAudioService extends AudioService {
 	}
 
 	@Override
+	protected boolean isAudioActive() {
+		return mIsActive;
+	}
+
+	@Override
 	public void startAudio() {
 		if (mIsActive) {
 			Log.d(TAG, "startAudio: already active, refreshing route");
-			mPolicy.applyRoute(true, mOutput, true);
+			mPolicy.applyRoute(true, getOutput(), true);
 			return;
 		}
 
-		Log.d(TAG, "startAudio: enabling FM route");
+		final AudioOutput initialOutput = resolvePlaybackStartOutput();
+		Log.d(TAG, "startAudio: enabling FM route output=" + initialOutput);
 		requestForFocus(true);
 		registerVolumeListener();
+		registerAudioDeviceCallback();
 		mIsActive = true;
-		mPolicy.applyRoute(true, mOutput, true);
+		mPolicy.applyRoute(true, initialOutput, true);
+		// Sync V4L2 FOR_MEDIA on speaker-only startup without triggering HCI_QCOM's
+		// Slimbus restart (afterOutputChanged is only for mid-session route switches).
+		mPolicy.onInitialRouteApplied(initialOutput);
+		notifyOutputChanged(initialOutput);
+
 		if (isPreRollEnabled() && hasRecordAudioPermission()) {
 			try {
 				startPcmCapture();
@@ -122,12 +131,21 @@ public class RoutingAudioService extends AudioService {
 		}
 
 		stopRecord();
+		stopBluetoothBridge();
 		stopPcmCapture();
 		mPcmSession.clearHistory();
-		Log.d(TAG, "stopAudio: disabling FM route");
-		mPolicy.applyRoute(false, mOutput, false);
+
+		final AudioOutput activeOutput = getOutput();
+
+		// Tear down the currently active HAL route before resetting transient BLUETOOTH state,
+		// so the next startAudio() resolves fresh hardware defaults instead of a stale BT route.
+		Log.d(TAG, "stopAudio: disabling FM route output=" + activeOutput);
+		mPolicy.applyRoute(false, activeOutput, false);
+
 		mIsActive = false;
+		mRouteController.onPlaybackStop();
 		stopPlaybackActivityKeeper();
+		unregisterAudioDeviceCallback();
 		unregisterVolumeListener();
 		requestForFocus(false);
 	}
@@ -138,18 +156,82 @@ public class RoutingAudioService extends AudioService {
 	}
 
 	@Override
-	public AudioOutput getOutput() {
-		return mPolicy.getOutput(mOutput);
+	protected boolean applyAudioOutput(
+			@NonNull final AudioOutput target,
+			@Nullable final AudioOutput previous
+	) {
+		Log.d(TAG, "applyAudioOutput: " + previous + " -> " + target + " active=" + mIsActive);
+
+		if (target == AudioOutput.BLUETOOTH) {
+			return enableBluetoothOutput();
+		}
+
+		final boolean wasBluetooth = previous == AudioOutput.BLUETOOTH || mBluetoothBridge != null;
+
+		if (wasBluetooth) {
+			stopBluetoothBridge();
+
+			if (!hasCaptureConsumers()) {
+				stopPcmCapture();
+			}
+		}
+
+		if (mIsActive) {
+			// Always refresh volume gain on route changes because speaker and wired
+			// headphones use different STREAM_MUSIC dB curves in Android's AudioService.
+			mPolicy.applyRoute(true, target, true);
+		}
+
+		mPolicy.afterOutputChanged(target);
+
+		return true;
 	}
 
-	@Override
-	public void setOutput(final AudioOutput output) {
-		Log.d(TAG, "setOutput: output=" + output + " active=" + mIsActive);
-		mOutput = output;
-		if (mIsActive) {
-			mPolicy.applyRoute(true, output, false);
+	private boolean enableBluetoothOutput() {
+		if (!mIsActive) {
+			return false;
 		}
-		mPolicy.afterOutputChanged(output);
+
+		final AudioDeviceInfo btDevice = AudioOutputDevices.findBluetoothOutputDevice(mAudioManager);
+
+		if (btDevice == null) {
+			Log.w(TAG, "enableBluetoothOutput: no Bluetooth audio output device connected");
+			return false;
+		}
+
+		if (!hasRecordAudioPermission()) {
+			Log.w(TAG, "enableBluetoothOutput: RECORD_AUDIO permission missing");
+			return false;
+		}
+
+		final BluetoothPcmBridge bridge = BluetoothPcmBridge.open(getPcmFormat(), btDevice);
+
+		if (bridge == null) {
+			return false;
+		}
+
+		stopBluetoothBridge();
+		mBluetoothBridge = bridge;
+		mPolicy.applyRoute(true, AudioOutput.BLUETOOTH, false);
+
+		try {
+			startPcmCapture();
+		} catch (final RecordError error) {
+			Log.e(TAG, "enableBluetoothOutput: FM PCM capture failed", error);
+			stopBluetoothBridge();
+			return false;
+		}
+
+		return true;
+	}
+
+	private void stopBluetoothBridge() {
+		final BluetoothPcmBridge bridge = mBluetoothBridge;
+		mBluetoothBridge = null;
+
+		if (bridge != null) {
+			bridge.close();
+		}
 	}
 
 	private void registerVolumeListener() {
@@ -193,15 +275,14 @@ public class RoutingAudioService extends AudioService {
 
 		ensureRecordingPermissions();
 
-		mCaptureStartedForRecording = mRecordingAudioRecord == null;
-		if (mCaptureStartedForRecording) {
+		if (mRecordingAudioRecord == null) {
 			startPcmCapture();
 		}
 
 		try {
 			mPcmSession.start(recorder);
 		} catch (RecordError error) {
-			if (mCaptureStartedForRecording) {
+			if (!hasCaptureConsumers()) {
 				stopPcmCapture();
 			}
 			throw error;
@@ -289,6 +370,12 @@ public class RoutingAudioService extends AudioService {
 							pcmProcessor.process(buffer, read);
 						}
 						mPcmSession.append(buffer, read);
+
+						final BluetoothPcmBridge btBridge = mBluetoothBridge;
+
+						if (btBridge != null) {
+							btBridge.write(buffer, read);
+						}
 					} else if (read == AudioRecord.ERROR_DEAD_OBJECT) {
 						Log.e(TAG, "FM capture audio server died");
 						captureFailure = new IOException("FM capture audio server died");
@@ -309,7 +396,6 @@ public class RoutingAudioService extends AudioService {
 						ownsAudioRecord = true;
 						if (captureFailure != null) {
 							mPcmRecorder = null;
-							mCaptureStartedForRecording = false;
 						}
 						mPolicy.onCaptureStopped(mRemoteVolumeHost);
 					}
@@ -319,7 +405,13 @@ public class RoutingAudioService extends AudioService {
 						// Finalize any active recording as interrupted (no-op if only pre-roll capture was
 						// running) so already-captured audio is saved and the UI exits recording state.
 						mPcmSession.failAsync(captureFailure);
+
+						if (mBluetoothBridge != null) {
+							stopBluetoothBridge();
+							handleBluetoothCaptureLost();
+						}
 					}
+
 					audioRecord.release();
 				}
 			}
@@ -337,11 +429,10 @@ public class RoutingAudioService extends AudioService {
 		mPcmSession.stopAsync();
 		mPcmRecorder = null;
 
-		if (mCaptureStartedForRecording && !isPreRollEnabled()) {
+		if (!hasCaptureConsumers()) {
 			stopPcmCapture();
 		}
 
-		mCaptureStartedForRecording = false;
 		applyPendingPreRollSeconds();
 	}
 
@@ -350,7 +441,7 @@ public class RoutingAudioService extends AudioService {
 	protected void applyPreRollSeconds(final int preRollSeconds) {
 		final boolean enabled = preRollSeconds > 0;
 
-		if (!enabled) {
+		if (!hasCaptureConsumers(enabled, mPcmRecorder != null, mBluetoothBridge != null)) {
 			stopPcmCapture();
 		}
 
@@ -363,6 +454,18 @@ public class RoutingAudioService extends AudioService {
 				Log.w(TAG, "Cannot start pre-roll capture", error);
 			}
 		}
+	}
+
+	private boolean hasCaptureConsumers() {
+		return hasCaptureConsumers(isPreRollEnabled(), mPcmRecorder != null, mBluetoothBridge != null);
+	}
+
+	static boolean hasCaptureConsumers(
+			final boolean preRollEnabled,
+			final boolean recordingActive,
+			final boolean bluetoothActive
+	) {
+		return preRollEnabled || recordingActive || bluetoothActive;
 	}
 
 	/** Stops the HAL capture worker and releases its {@link AudioRecord}. */

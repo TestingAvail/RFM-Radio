@@ -161,6 +161,12 @@ public final class SamsungS610Audio implements RoutedAudioPolicy {
         sendAudioParameter(PARAM_FMRADIO_MUTE, "true");
         applyFrameworkRoute(enabled && output == AudioOutput.SPEAKER);
         if (enabled) {
+            if (output == AudioOutput.BLUETOOTH) {
+                // Keep hardware output muted while capturing full-scale PCM for Bluetooth AudioTrack.
+                applyVolumeIndex(15);
+                sendAudioParameter("g_fmradio_enable", "true");
+                return;
+            }
             if (updateVolume) {
                 applyVolume();
             }
@@ -173,7 +179,7 @@ public final class SamsungS610Audio implements RoutedAudioPolicy {
 
     @Override
     public void onMusicVolumeChanged(final AudioOutput output) {
-        if (mAudioManager == null) {
+        if (mAudioManager == null || output == AudioOutput.BLUETOOTH) {
             return;
         }
         applyVolume();

@@ -83,6 +83,7 @@
 	<string name="pref_header_app">Aplikacja</string>
 	<string name="pref_app_group_appearance">Wygląd</string>
 	<string name="pref_app_group_startup">Uruchamianie</string>
+	<string name="pref_app_group_playback">Odtwarzanie</string>
 	<string name="pref_header_info">Info</string>
 	<string name="pref_tuner_spacing">Spacjowanie</string>
 	<string name="pref_app_auto_startup">Autostart</string>
@@ -214,6 +215,9 @@
 	<string name="pref_tuner_notch_filter_auto">Automatyczny</string>
 	<string name="pref_tuner_notch_filter_low">Niski (Low)</string>
 	<string name="pref_tuner_notch_filter_high">Wysoki (High)</string>
+	<string name="pref_audio_stop_on_disconnect">Zatrzymaj po odłączeniu słuchawek</string>
+	<string name="pref_audio_stop_on_disconnect_on">Wyłącz radio po odłączeniu aktywnych słuchawek. Jeśli rozłączy się Bluetooth, a słuchawki przewodowe są podłączone, dźwięk przejdzie na nie</string>
+	<string name="pref_audio_stop_on_disconnect_off">Przełącz dźwięk na głośnik po odłączeniu aktywnych słuchawek. Jeśli rozłączy się Bluetooth, a słuchawki przewodowe są podłączone, dźwięk przejdzie na nie</string>
 	<string name="pref_tuner_signal_threshold">Czułość wyszukiwania</string>
 	<string name="pref_tuner_signal_threshold_very_weak">Maksymalna (bardzo słabe stacje)</string>
 	<string name="pref_tuner_signal_threshold_weak">Wysoka (domyślnie)</string>
@@ -244,6 +248,9 @@
 	<string name="menu_output">Wyjście audio</string>
 	<string name="menu_output_headphones">Słuchawki</string>
 	<string name="menu_output_speaker">Głośnik</string>
+	<string name="menu_output_bluetooth">Bluetooth</string>
+	<string name="bluetooth_permission_required_title">Wymagane uprawnienie do mikrofonu</string>
+	<string name="bluetooth_permission_required">Uprawnienie do mikrofonu jest wymagane do odtwarzania przez Bluetooth</string>
 	<string name="menu_more_options">Więcej opcji</string>
 	<string name="scan_stations_error_tuner_not_enabled">Nie można wyszukiwać, gdy tuner jest wyłączony.</string>
 	<string name="scan_stations_failed">Wyszukiwanie stacji nie powiodło się.</string>
