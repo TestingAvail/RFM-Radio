@@ -12,6 +12,7 @@ use crate::log::Logger;
 use crate::protocol::state::EventSink;
 use crate::radio::config::StartupRegion;
 use crate::radio::deadline::monotonic_ms;
+use crate::radio::region::get_region_profile;
 use crate::radio::scan::ScanResultCollector;
 use crate::radio::spectrum::{SPECTRUM_SAMPLE_GAP_MS, SPECTRUM_SETTLE_MS};
 use crate::rds::rt_plus::RtPlusContext;
@@ -413,6 +414,21 @@ impl QcomCore {
             spectrum_tune_cond: Condvar::new(),
             spectrum_thread: Mutex::new(None),
         })
+    }
+
+    pub(super) fn finish_seek_or_scan(&self) -> V4l2ScanTerminal {
+        let rtc_lower = (self.variant == QcomVariant::Rtc6226).then(|| {
+            let region = *self.current_region.lock().unwrap();
+            get_region_profile(region).lower_frequency_khz as i32
+        });
+        let mut scan = self.scan_state.lock().unwrap();
+        // rtc6226_scan checks the lower edge after wrapping. A hit queues
+        // TUNE_SUCC without SCAN_NEXT. Never collect the initial upper-edge tune.
+        if scan.status == Status::Scanning && rtc_lower == Some(scan.pending_frequency_khz) {
+            let frequency = scan.pending_frequency_khz;
+            scan.stations.add(frequency);
+        }
+        scan.on_seek_complete()
     }
 
     /// Returns `true` while a seek, scan, or spectrum sweep is active.

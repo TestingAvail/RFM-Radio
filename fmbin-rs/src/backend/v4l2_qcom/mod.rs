@@ -427,8 +427,8 @@ impl Backend for V4l2QcomBackend {
 
         let region = *self.core.current_region.lock().unwrap();
         let profile = get_region_profile(region);
-        // Start from upper_frequency_khz so an upward hardware scan wraps immediately
-        // to lower_frequency_khz and checks the lower band edge (e.g. 87.5 MHz) first.
+        // Iris wraps from the upper edge. RTC6226 starts its own upward scan
+        // and checks the lower edge on the final wrap.
         log_msg!(
             self.core.log,
             "search",

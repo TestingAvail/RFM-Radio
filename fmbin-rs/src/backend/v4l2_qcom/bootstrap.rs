@@ -214,6 +214,28 @@ impl QcomCore {
             return false;
         }
 
+        // RTC6226 rejects VIDIOC_S_HW_FREQ_SEEK with EWOULDBLOCK on a
+        // nonblocking fd. Clear O_NONBLOCK once before the event reader starts.
+        if self.variant == QcomVariant::Rtc6226 {
+            let Some(fd) = self.v4l2.fd() else {
+                self.v4l2.close_device();
+                return false;
+            };
+            let dev = &self.v4l2.dev;
+            let result = dev.get_fd_flags(fd).and_then(|flags| {
+                if flags & libc::O_NONBLOCK != 0 {
+                    dev.set_fd_flags(fd, flags & !libc::O_NONBLOCK)?;
+                }
+                Ok(())
+            });
+
+            if let Err(err) = result {
+                log_msg!(self.log, "open", "RTC6226 blocking mode failed {err}");
+                self.v4l2.close_device();
+                return false;
+            }
+        }
+
         self.sys.sleep_us(700_000);
         true
     }

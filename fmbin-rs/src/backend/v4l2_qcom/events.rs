@@ -334,7 +334,7 @@ impl QcomCore {
                         }
                     }
                     protocol::TAVARUA_EVT_SEEK_COMPLETE => {
-                        let terminal = self.scan_state.lock().unwrap().on_seek_complete();
+                        let terminal = self.finish_seek_or_scan();
 
                         match terminal {
                             V4l2ScanTerminal::Completed(freqs) => {

@@ -342,8 +342,7 @@ impl QcomCore {
             tuner: 0,
             seek_type: v4l2::V4L2_TUNER_RADIO,
             seek_upward: search_dir as u32,
-            // Ignored by Qualcomm radio-iris/tavarua (which control wrap via SRCHMODE),
-            // but required by Richwave RTC6226 so an upward scan from upper_frequency_khz wraps.
+            // Request wrapping for full scans. Some drivers manage wrap internally.
             wrap_around: u32::from(mode == protocol::SearchMode::Scan),
             ..v4l2::V4l2HwFreqSeek::default()
         };

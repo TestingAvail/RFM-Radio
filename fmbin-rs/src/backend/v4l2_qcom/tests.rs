@@ -6,7 +6,7 @@ use crate::sys::v4l2::{self, V4l2Capability, V4l2Device};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize};
 use std::time::Duration;
 
 struct FakeQcomSysOps {
@@ -87,12 +87,18 @@ impl QcomSysOps for FakeQcomSysOps {
 struct FakeV4l2 {
     ctrls_written: Mutex<Vec<(u32, i32)>>,
     freq_writes_khz: Mutex<Vec<u32>>,
+    freq_reads_khz: Mutex<VecDeque<u32>>,
     seeks: Mutex<Vec<v4l2::V4l2HwFreqSeek>>,
     events: Mutex<(VecDeque<io::Result<Vec<u8>>>, bool)>,
     events_cv: std::sync::Condvar,
     sinr_value: Mutex<Option<i32>>,
     tuner_signal: AtomicI32,
     tuner_rxsubchans: AtomicI32,
+    fd_flags: AtomicI32,
+    close_count: AtomicUsize,
+    fail_get_fd_flags: AtomicBool,
+    fail_set_fd_flags: AtomicBool,
+    require_blocking_seek: AtomicBool,
     dqbuf_enotty: AtomicBool,
     fail_rds_on: AtomicBool,
     reject_dwell_zero: AtomicBool,
@@ -105,12 +111,18 @@ impl FakeV4l2 {
         Arc::new(Self {
             ctrls_written: Mutex::new(Vec::new()),
             freq_writes_khz: Mutex::new(Vec::new()),
+            freq_reads_khz: Mutex::new(VecDeque::new()),
             seeks: Mutex::new(Vec::new()),
             events: Mutex::new((VecDeque::new(), false)),
             events_cv: std::sync::Condvar::new(),
             sinr_value: Mutex::new(Some(14)),
             tuner_signal: AtomicI32::new((-72i8) as u8 as i32),
             tuner_rxsubchans: AtomicI32::new(v4l2::V4L2_TUNER_SUB_STEREO as i32),
+            fd_flags: AtomicI32::new(libc::O_RDWR | libc::O_NONBLOCK),
+            close_count: AtomicUsize::new(0),
+            fail_get_fd_flags: AtomicBool::new(false),
+            fail_set_fd_flags: AtomicBool::new(false),
+            require_blocking_seek: AtomicBool::new(false),
             dqbuf_enotty: AtomicBool::new(false),
             fail_rds_on: AtomicBool::new(false),
             reject_dwell_zero: AtomicBool::new(false),
@@ -134,10 +146,14 @@ impl FakeV4l2 {
 
 impl V4l2Device for FakeV4l2 {
     fn open(&self, _path: &str) -> io::Result<i32> {
+        self.fd_flags
+            .store(libc::O_RDWR | libc::O_NONBLOCK, Ordering::SeqCst);
         Ok(42)
     }
 
-    fn close(&self, _fd: i32) {}
+    fn close(&self, _fd: i32) {
+        self.close_count.fetch_add(1, Ordering::SeqCst);
+    }
 
     fn querycap(&self, _fd: i32) -> io::Result<V4l2Capability> {
         Ok(V4l2Capability {
@@ -194,7 +210,13 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_frequency(&self, _fd: i32, freq: &mut v4l2::V4l2Frequency) -> io::Result<()> {
-        freq.frequency = khz_to_freq(101_100);
+        freq.frequency = khz_to_freq(
+            self.freq_reads_khz
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(101_100),
+        );
         Ok(())
     }
 
@@ -212,6 +234,12 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn hw_freq_seek(&self, _fd: i32, seek: &v4l2::V4l2HwFreqSeek) -> io::Result<()> {
+        if self.require_blocking_seek.load(Ordering::SeqCst)
+            && self.fd_flags.load(Ordering::SeqCst) & libc::O_NONBLOCK != 0
+        {
+            return Err(io::Error::from_raw_os_error(libc::EWOULDBLOCK));
+        }
+
         self.seeks.lock().unwrap().push(*seek);
         Ok(())
     }
@@ -264,10 +292,19 @@ impl V4l2Device for FakeV4l2 {
     }
 
     fn get_fd_flags(&self, _fd: i32) -> io::Result<i32> {
-        Ok(libc::O_NONBLOCK)
+        if self.fail_get_fd_flags.load(Ordering::SeqCst) {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+
+        Ok(self.fd_flags.load(Ordering::SeqCst))
     }
 
-    fn set_fd_flags(&self, _fd: i32, _flags: i32) -> io::Result<()> {
+    fn set_fd_flags(&self, _fd: i32, flags: i32) -> io::Result<()> {
+        if self.fail_set_fd_flags.load(Ordering::SeqCst) {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
+
+        self.fd_flags.store(flags, Ordering::SeqCst);
         Ok(())
     }
 
@@ -462,6 +499,77 @@ fn rtc6226_rejects_unsupported_fifo_indices_before_syscall() {
     assert_eq!(err_huge.raw_os_error(), Some(libc::EOPNOTSUPP));
 
     backend.shutdown();
+}
+
+#[test]
+fn only_rtc6226_collects_a_final_unpaired_tune_at_the_lower_edge() {
+    use QcomVariant::{Iris, Rtc6226};
+    use StartupRegion::{Europe, JapanWide};
+    use protocol::{TAVARUA_EVT_SCAN_NEXT, TAVARUA_EVT_SEEK_COMPLETE, TAVARUA_EVT_TUNE_SUCC};
+
+    for (variant, region, first, last_tune, expected) in [
+        (
+            Rtc6226,
+            Europe,
+            Some(98_500),
+            Some(87_500),
+            vec![87_500, 98_500],
+        ),
+        (Rtc6226, Europe, Some(98_500), None, vec![98_500]),
+        (Rtc6226, Europe, None, None, vec![]),
+        (Rtc6226, Europe, None, Some(87_500), vec![87_500]),
+        (Rtc6226, Europe, None, Some(108_000), vec![]),
+        (Rtc6226, JapanWide, None, Some(76_000), vec![76_000]),
+        (Iris, Europe, Some(98_500), Some(87_500), vec![98_500]),
+    ] {
+        let dev = FakeV4l2::new();
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+        let sink = RecordingEventSink::new();
+        let sys = FakeQcomSysOps::direct(dev.clone());
+        let backend = V4l2QcomBackend::with_deps(variant, dev.clone(), sink.clone(), sys);
+        backend
+            .enable(&StartupConfig {
+                frequency_khz: 90_000,
+                region,
+                spacing_khz: 100,
+                stereo: true,
+                soft_mute: true,
+                antenna: 0,
+                auto_af: false,
+            })
+            .unwrap();
+        backend.search().unwrap();
+
+        // TUNE_SUCC reads the tuned frequency, SCAN_NEXT reads it again as fallback.
+        let upper = get_region_profile(region).upper_frequency_khz;
+        let mut events = vec![TAVARUA_EVT_TUNE_SUCC];
+        let mut reads = VecDeque::from([upper]);
+        if let Some(freq) = first {
+            reads.extend([freq, freq]);
+            events.extend([TAVARUA_EVT_TUNE_SUCC, TAVARUA_EVT_SCAN_NEXT]);
+        }
+        if let Some(freq) = last_tune {
+            reads.push_back(freq);
+            events.push(TAVARUA_EVT_TUNE_SUCC);
+        }
+        events.push(TAVARUA_EVT_SEEK_COMPLETE);
+        *dev.freq_reads_khz.lock().unwrap() = reads;
+        dev.push_event(Ok(events));
+
+        let done = crate::protocol::json::build_search_done_json(&expected);
+        for _ in 0..100 {
+            if sink.lines().iter().any(|line| line.contains("search_done")) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let lines = sink.take_lines();
+        backend.shutdown();
+        assert!(
+            lines.contains(&done),
+            "{variant:?} {region:?} {last_tune:?}: {lines:?}"
+        );
+    }
 }
 
 #[test]
@@ -708,5 +816,54 @@ fn iris_signal_threshold_prefers_sinr_and_falls_back_to_legacy_signal_th() {
         ]
     );
 
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_opens_in_blocking_mode_for_seek_and_scan() {
+    let dev = FakeV4l2::new();
+    dev.require_blocking_seek.store(true, Ordering::SeqCst);
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let sink = RecordingEventSink::new();
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+    assert!(backend.core.start_hw_seek(protocol::SearchMode::Seek, 1, 7));
+    assert!(backend.core.start_hw_seek(protocol::SearchMode::Scan, 1, 0));
+    assert_eq!(dev.fd_flags.load(Ordering::SeqCst), libc::O_RDWR);
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_open_fails_and_closes_fd_when_fd_flag_change_fails() {
+    for fail_get in [true, false] {
+        let dev = FakeV4l2::new();
+        if fail_get {
+            dev.fail_get_fd_flags.store(true, Ordering::SeqCst);
+        } else {
+            dev.fail_set_fd_flags.store(true, Ordering::SeqCst);
+        }
+        let sys = FakeQcomSysOps::direct(dev.clone());
+        let sink = RecordingEventSink::new();
+        let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+        assert_eq!(backend.init(), Err(ERR_FAILED));
+        assert!(backend.core.v4l2.fd().is_none());
+        assert_eq!(dev.close_count.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn iris_preserves_nonblocking_mode() {
+    let dev = FakeV4l2::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let sink = RecordingEventSink::new();
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Iris, dev.clone(), sink, sys);
+
+    backend.init().unwrap();
+    assert_eq!(
+        dev.fd_flags.load(Ordering::SeqCst),
+        libc::O_RDWR | libc::O_NONBLOCK
+    );
     backend.shutdown();
 }

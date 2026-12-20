@@ -821,6 +821,11 @@ radio file descriptor via `V4l2BackendBase::close_device()` (which atomically
 exchanges `fd_radio_` with `-1` so each descriptor is closed at most once), and
 exits itself.
 
+On RTC6226, `open_device()` clears `O_NONBLOCK` once on `/dev/radio0` before
+starting the event reader (preserving other fd flags and failing closed if
+`fcntl` fails) because the RTC6226 driver rejects `VIDIOC_S_HW_FREQ_SEEK` with
+`-EWOULDBLOCK` on a nonblocking descriptor.
+
 Legacy fields such as `fm_storage` and RT+ tags are shared between the command
 thread and event thread without a mutex. Any lifecycle or concurrency change
 must account for these shared fields rather than assuming this layer is fully
@@ -859,11 +864,18 @@ authoritative state patch.
 
 Legacy full search uses ordinary `SCAN` mode so it is not limited to the 20
 stations available from Qualcomm's `SCAN_FOR_STRONG` list payload. Native first
-tunes to the current region's upper bound and starts an upward wrapping hardware
-scan so the lower band edge (e.g. 87.5 MHz) is checked first, then the driver
-traverses the band after one hardware-seek request. `TUNE_SUCC` records a
-pending frequency, `SCAN_NEXT` confirms and collects it, and `SEEK_COMPLETE`
-sorts and emits the result as `search_done`. At most 64 unique stations are
+tunes to the current region's upper bound and requests an upward wrapping scan.
+Iris wraps to the lower edge first. The RTC6226 driver starts its own upward
+scan and checks the lower edge on the final wrap. Normally `TUNE_SUCC` records
+a pending frequency and `SCAN_NEXT` confirms and collects it.
+
+In [rtc6226_scan](https://android.googlesource.com/kernel/msm/+/213a98609ee3f7fbeebec7abf2bd7f20c55767a3/drivers/media/radio/rtc6226/radio-rtc6226-common.c#386)
+a hit on the final wrap queues `TUNE_SUCC` and exits the loop before `SCAN_NEXT`.
+At `SEEK_COMPLETE`, RTC6226 also collects a pending tune matching the region's
+lower edge (87.5 or 76 MHz) during a non-cancelled scan. This uses the frequency
+read at `TUNE_SUCC` because the driver restores the start frequency before
+completion. The collector sorts and emits the result as `search_done`.
+At most 64 unique stations are
 retained to keep the event bounded and compact. Normal completion emits an
 empty list when no stations were found. Device testing of
 ordinary legacy scan returned 42 stations, confirming that this path exceeds
