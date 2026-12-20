@@ -28,5 +28,7 @@ public interface FMEventCallback {
 
     void onError(@NonNull String message);
 
+    void onTunerDisabled();
+
     void onUnexpectedExit(int exitCode);
 }

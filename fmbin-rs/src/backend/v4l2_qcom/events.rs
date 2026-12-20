@@ -14,6 +14,19 @@ use crate::rds::parser;
 use crate::sys::signal;
 use crate::sys::v4l2::{Rtc6226Fifo, V4L2_BUF_TYPE_PRIVATE, V4l2Tuner};
 
+/// Backoff delay when `read_buffer` returns `Ok(0)` or `EAGAIN`/`EWOULDBLOCK`.
+const EVENT_LOOP_RETRY_SLEEP_US: u64 = 10_000;
+
+#[allow(unreachable_patterns)]
+fn is_would_block_errno(errno: Option<i32>) -> bool {
+    matches!(errno, Some(libc::EAGAIN | libc::EWOULDBLOCK))
+}
+
+#[allow(unreachable_patterns)]
+fn is_transient_read_errno(errno: Option<i32>) -> bool {
+    matches!(errno, Some(libc::EAGAIN | libc::EWOULDBLOCK | libc::EINTR))
+}
+
 impl QcomCore {
     /// Reads a private V4L2 buffer (`TAVARUA_BUF_*`) via `VIDIOC_DQBUF`, automatically falling
     /// back to RTC6226's FIFO-indexed `read()` transport on `ENOTTY`.
@@ -52,7 +65,7 @@ impl QcomCore {
                         "DQBUF bytesused exceeds caller buffer={}",
                         buf.len()
                     );
-                } else {
+                } else if !is_transient_read_errno(err.raw_os_error()) {
                     log_msg!(
                         self.log,
                         "v4l2",
@@ -127,20 +140,15 @@ impl QcomCore {
                 Ok(bytes)
             }
             Err(err) => {
-                #[allow(unreachable_patterns)]
-                if matches!(
-                    err.raw_os_error(),
-                    Some(libc::EAGAIN | libc::EWOULDBLOCK | libc::EINTR)
-                ) {
-                    return Ok(0);
+                if !is_transient_read_errno(err.raw_os_error()) {
+                    log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 FIFO read index={index} failed, errno={:?} ({err})",
+                        err.raw_os_error()
+                    );
                 }
 
-                log_msg!(
-                    self.log,
-                    "v4l2",
-                    "RTC6226 FIFO read index={index} failed, errno={:?} ({err})",
-                    err.raw_os_error()
-                );
                 Err(err)
             }
         }
@@ -239,6 +247,42 @@ impl QcomCore {
         valid
     }
 
+    fn notify_disabled_once(&self) {
+        if !self.disabled_notified.swap(true, Ordering::AcqRel) {
+            self.sink.send_native_event("disabled");
+        }
+    }
+
+    fn handle_fatal_event_read_error(&self, err: &io::Error) {
+        log_msg!(
+            self.log,
+            "event",
+            "fatal event read error, errno={:?} ({err}); disabling receiver",
+            err.raw_os_error()
+        );
+        let was_scanning = {
+            let mut scan = self.scan_state.lock().unwrap();
+            let scanning = scan.is_scan_in_progress();
+            scan.reset();
+            scanning
+        };
+        self.unmute_after_scan();
+        self.enabled.store(false, Ordering::Release);
+        self.power_on_completed.store(false, Ordering::Release);
+        self.spectrum_cancel.store(true, Ordering::Release);
+        self.spectrum_tune_cond.notify_all();
+        self.storage.lock().unwrap().state = FmTunerState::Off;
+        self.clear_direct_init_marker();
+        self.v4l2.close_device();
+        self.thread_running.store(false, Ordering::Release);
+
+        if was_scanning {
+            self.sink.send_native_event("search_failed");
+        }
+
+        self.notify_disabled_once();
+    }
+
     /// Background loop draining `TAVARUA_BUF_EVENTS` and dispatching tune, seek/scan,
     /// stereo, RDS, and disable notifications.
     pub(super) fn event_thread_loop(&self) {
@@ -251,9 +295,37 @@ impl QcomCore {
 
         while self.thread_running.load(Ordering::Acquire) {
             let bytes = match self.read_buffer(&mut buf, protocol::TAVARUA_BUF_EVENTS) {
+                Ok(0) => {
+                    if !self.thread_running.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    self.sys.sleep_us(EVENT_LOOP_RETRY_SLEEP_US);
+                    continue;
+                }
                 Ok(n) => n,
-                Err(_) => {
-                    self.scan_state.lock().unwrap().reset();
+                Err(err) if err.raw_os_error() == Some(libc::EINTR) => {
+                    if self.thread_running.load(Ordering::Acquire) {
+                        continue;
+                    }
+
+                    break;
+                }
+                Err(err) if is_would_block_errno(err.raw_os_error()) => {
+                    if !self.thread_running.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    self.sys.sleep_us(EVENT_LOOP_RETRY_SLEEP_US);
+                    continue;
+                }
+                Err(err) => {
+                    if self.thread_running.load(Ordering::Acquire) {
+                        self.handle_fatal_event_read_error(&err);
+                    } else {
+                        self.scan_state.lock().unwrap().reset();
+                    }
+
                     break;
                 }
             };
@@ -298,7 +370,7 @@ impl QcomCore {
                         self.power_on_completed.store(false, Ordering::Release);
                         self.clear_direct_init_marker();
                         self.v4l2.close_device();
-                        self.sink.send_native_event("disabled");
+                        self.notify_disabled_once();
                         stop_loop = true;
                         break;
                     }

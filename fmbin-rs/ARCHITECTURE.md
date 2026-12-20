@@ -816,10 +816,18 @@ An event thread dequeues the Qualcomm Tavarua event buffer and interprets each
 byte as an event ID. It handles radio ready/disabled, tune/seek, scan progress,
 PS/RT/raw RDS, stereo/mono, station lists, AF, ODA, RT+, and ERT.
 
-On `RADIO_DISABLED` or loop exit, the event thread marks state off, closes the
-radio file descriptor via `V4l2BackendBase::close_device()` (which atomically
-exchanges `fd_radio_` with `-1` so each descriptor is closed at most once), and
-exits itself.
+On `RADIO_DISABLED`, the event thread resets scan/mute/enabled/RDS state, closes
+the radio file descriptor via `V4l2Handle::close_device()` (which atomically
+exchanges `fd_radio` with `-1` so each descriptor is closed at most once), emits
+a single `disabled` event (`disabled_notified` atomic guard), and exits.
+
+During normal operation (`thread_running == true`), `event_thread_loop()` retries
+`EINTR`, backs off (`10 ms`) on `EAGAIN`/`EWOULDBLOCK` and `Ok(0)` empty reads,
+and on fatal read errors (such as `EIO`/`ENODEV`) resets pending seek/scan,
+unmutes any active muted scan, marks `enabled`/`power_on_completed` false, wakes
+any spectrum waiter, closes the descriptor, emits `search_failed` (if a scan was
+in progress) and a single `disabled` event, allowing a clean subsequent
+`enable()`.
 
 On RTC6226, `open_device()` clears `O_NONBLOCK` once on `/dev/radio0` before
 starting the event reader (preserving other fd flags and failing closed if

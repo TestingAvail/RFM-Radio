@@ -114,6 +114,7 @@ public final class NativeTunerController {
     private final Object mSessionLock = new Object();
     private FMEventCallback mEventCallback;
     private NativeProcessSession mNativeSession;
+    private boolean mDisableRequested;
     private volatile String mNativeBackend;
     private volatile TunerDriver mDriverKind;
     private int mLastRequestedFrequencyKhz = Integer.MIN_VALUE;
@@ -241,6 +242,7 @@ public final class NativeTunerController {
         synchronized (mSessionLock) {
             session = mNativeSession;
             mNativeSession = null;
+            mDisableRequested = true;
         }
         if (session != null) {
             stopSessionAsync(session, null);
@@ -248,6 +250,9 @@ public final class NativeTunerController {
     }
 
     public void enable() {
+        synchronized (mSessionLock) {
+            mDisableRequested = false;
+        }
         notifyStatus(TunerStatus.ENABLING);
         enableImpl(new Callback<>() {
             @Override
@@ -271,6 +276,9 @@ public final class NativeTunerController {
         final NativeProcessSession session;
         synchronized (mSessionLock) {
             session = mNativeSession;
+            if (session != null) {
+                mDisableRequested = true;
+            }
         }
         if (session == null) {
             return;
@@ -295,7 +303,11 @@ public final class NativeTunerController {
             mLastRequestedFrequencyAtMs = now;
         }
 
-        sendCommand(new Request("setfreq " + kHz).onResponse(data -> notifyFrequencyChanged(kHz)));
+        sendCommand(new Request("setfreq " + kHz).onResponse(data -> {
+            if (isOkResponse(data)) {
+                notifyFrequencyChanged(kHz);
+            }
+        }));
     }
 
     public void jump(final int direction) {
@@ -598,6 +610,7 @@ public final class NativeTunerController {
         synchronized (mSessionLock) {
             session = mNativeSession;
             mNativeSession = null;
+            mDisableRequested = true;
         }
 
         if (session == null) {
@@ -713,6 +726,11 @@ public final class NativeTunerController {
                     }
 
                     @Override
+                    public void onTunerDisabled() {
+                        handleNativeDisabled(sessionHolder[0]);
+                    }
+
+                    @Override
                     public void onUnexpectedExit(final int exitCode) {
                         handleUnexpectedNativeExit(sessionHolder[0], exitCode);
                     }
@@ -726,6 +744,7 @@ public final class NativeTunerController {
                 throw new IOException("Native process session is already active");
             }
             mNativeSession = session;
+            mDisableRequested = false;
         }
 
         try {
@@ -739,6 +758,27 @@ public final class NativeTunerController {
             }
             throw e;
         }
+    }
+
+    private void handleNativeDisabled(final NativeProcessSession session) {
+        final boolean shouldNotify;
+        synchronized (mSessionLock) {
+            shouldNotify = shouldForwardNativeDisabled(mNativeSession == session, mDisableRequested);
+        }
+        if (!shouldNotify) {
+            return;
+        }
+        final FMEventCallback callback = mEventCallback;
+        if (callback != null) {
+            callback.onTunerDisabled();
+        }
+    }
+
+    static boolean shouldForwardNativeDisabled(
+            final boolean isCurrentSession,
+            final boolean disableRequested
+    ) {
+        return isCurrentSession && !disableRequested;
     }
 
     private void handleUnexpectedNativeExit(final NativeProcessSession session, final int exitCode) {

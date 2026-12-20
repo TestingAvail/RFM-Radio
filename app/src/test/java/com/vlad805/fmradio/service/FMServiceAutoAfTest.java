@@ -1,5 +1,7 @@
 package com.vlad805.fmradio.service;
 
+import com.vlad805.fmradio.controller.TunerStatus;
+
 import org.junit.Test;
 
 import static org.junit.Assert.assertFalse;
@@ -20,5 +22,16 @@ public class FMServiceAutoAfTest {
         assertTrue(FMService.resolveEffectiveAutoAf(true, false, false));
         assertTrue(FMService.resolveEffectiveAutoAf(true, true, false));
         assertFalse(FMService.resolveEffectiveAutoAf(true, true, true));
+    }
+
+    @Test
+    public void stopsSessionOnUnexpectedNativeDisabledOnlyWhenEnabledAndActive() {
+        assertTrue(FMService.shouldStopSessionOnNativeDisabled(false, true, TunerStatus.ENABLED));
+        // Ignore rollback during ENABLING, graceful stop (session inactive / IDLE), or destroyed service.
+        assertFalse(FMService.shouldStopSessionOnNativeDisabled(false, true, TunerStatus.ENABLING));
+        assertFalse(FMService.shouldStopSessionOnNativeDisabled(false, true, TunerStatus.LAUNCHING));
+        assertFalse(FMService.shouldStopSessionOnNativeDisabled(false, true, TunerStatus.IDLE));
+        assertFalse(FMService.shouldStopSessionOnNativeDisabled(false, false, TunerStatus.ENABLED));
+        assertFalse(FMService.shouldStopSessionOnNativeDisabled(true, true, TunerStatus.ENABLED));
     }
 }

@@ -108,13 +108,14 @@ public class NativeEventParserTest {
     }
 
     @Test
-    public void dispatchesSearchCallbacksAndIgnoresLifecycleDuplicates() {
+    public void dispatchesSearchAndDisabledCallbacksAndIgnoresLifecycleDuplicates() {
         parser.handle(new MapJsonObject().put("type", "enabled"));
         parser.handle(new MapJsonObject().put("type", "disabled"));
         parser.handle(new MapJsonObject().put("type", "seek_done"));
 
         assertTrue(callback.statuses.isEmpty());
         assertTrue(callback.patches.isEmpty());
+        assertEquals(1, callback.tunerDisabledCount);
 
         parser.handle(new MapJsonObject().put("type", "search_progress").put("count", 4));
         parser.handle(new MapJsonObject().put("type", "search_done").put("stations", new ListJsonArray(88000, 101700)));
@@ -281,6 +282,7 @@ public class NativeEventParserTest {
         final List<int[]> spectrumPoints = new ArrayList<>();
         final List<Boolean> spectrumDoneFlags = new ArrayList<>();
         int searchFailedCount = 0;
+        int tunerDisabledCount = 0;
 
         @Override
         public void onStatusChanged(@NonNull final TunerStatus status) {
@@ -325,6 +327,11 @@ public class NativeEventParserTest {
 
         @Override
         public void onError(@NonNull final String message) {}
+
+        @Override
+        public void onTunerDisabled() {
+            tunerDisabledCount++;
+        }
 
         @Override
         public void onUnexpectedExit(final int exitCode) {}

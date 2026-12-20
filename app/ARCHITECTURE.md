@@ -211,8 +211,8 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
 
 - `FMEventCallback` — typed callbacks (`onStatusChanged`, `onFrequencyChanged`,
   `onStatePatch`, `onSearchProgress`, `onSearchDone`, `onSearchFailed`,
-  `onInvalidAntennaError`, `onError`, `onUnexpectedExit`); implemented by
-  `FMService`.
+  `onInvalidAntennaError`, `onError`, `onTunerDisabled`, `onUnexpectedExit`);
+  implemented by `FMService`.
 - `RadioStatePatch.java` — nullable fields (frequency, ps, rt, pi, country,
   pty, af, stereo, rmssi, sinr, and RT+ fields indexed by content type
   with per-field update and deletion); `isEmpty()`. `NativeEventParser` reads

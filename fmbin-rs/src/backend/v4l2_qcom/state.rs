@@ -335,6 +335,7 @@ pub(super) struct QcomCore {
 
     pub(super) enabled: AtomicBool,
     pub(super) power_on_completed: AtomicBool,
+    pub(super) disabled_notified: AtomicBool,
     pub(super) thread_running: AtomicBool,
     pub(super) event_thread_running: AtomicBool,
     /// Monotonic timestamp (ms) until which signal polling pauses after a tune/jump (`METRIC_SETTLE_MS`).
@@ -389,6 +390,7 @@ impl QcomCore {
             sys,
             enabled: AtomicBool::new(false),
             power_on_completed: AtomicBool::new(false),
+            disabled_notified: AtomicBool::new(false),
             thread_running: AtomicBool::new(false),
             event_thread_running: AtomicBool::new(false),
             metric_resume_at_ms: AtomicU64::new(0),

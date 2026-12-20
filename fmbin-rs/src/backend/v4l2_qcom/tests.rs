@@ -14,6 +14,7 @@ struct FakeQcomSysOps {
     props: Mutex<HashMap<String, String>>,
     shell_rc: AtomicI32,
     shell_cmds: Mutex<Vec<String>>,
+    sleep_calls: AtomicUsize,
     dev: Arc<FakeV4l2>,
 }
 
@@ -24,6 +25,7 @@ impl FakeQcomSysOps {
             props: Mutex::new(HashMap::new()),
             shell_rc: AtomicI32::new(0),
             shell_cmds: Mutex::new(Vec::new()),
+            sleep_calls: AtomicUsize::new(0),
             dev,
         })
     }
@@ -36,6 +38,7 @@ impl FakeQcomSysOps {
             props: Mutex::new(props),
             shell_rc: AtomicI32::new(shell_rc),
             shell_cmds: Mutex::new(Vec::new()),
+            sleep_calls: AtomicUsize::new(0),
             dev,
         })
     }
@@ -43,6 +46,7 @@ impl FakeQcomSysOps {
 
 impl QcomSysOps for FakeQcomSysOps {
     fn sleep_us(&self, usec: u64) {
+        self.sleep_calls.fetch_add(1, Ordering::SeqCst);
         if usec <= 10_000 {
             thread::sleep(Duration::from_micros(200));
         }
@@ -142,12 +146,18 @@ impl FakeV4l2 {
         guard.1 = true;
         self.events_cv.notify_all();
     }
+
+    fn reset_waiters(&self) {
+        let mut guard = self.events.lock().unwrap();
+        guard.1 = false;
+    }
 }
 
 impl V4l2Device for FakeV4l2 {
     fn open(&self, _path: &str) -> io::Result<i32> {
         self.fd_flags
             .store(libc::O_RDWR | libc::O_NONBLOCK, Ordering::SeqCst);
+        self.reset_waiters();
         Ok(42)
     }
 
@@ -287,7 +297,7 @@ impl V4l2Device for FakeV4l2 {
                 Ok(bytes.len())
             }
             Some(Err(e)) => Err(e),
-            None => Err(io::Error::from_raw_os_error(libc::EIO)),
+            None => Err(io::Error::from_raw_os_error(libc::EINTR)),
         }
     }
 
@@ -866,4 +876,199 @@ fn iris_preserves_nonblocking_mode() {
         libc::O_RDWR | libc::O_NONBLOCK
     );
     backend.shutdown();
+}
+
+#[test]
+fn event_loop_retries_eintr_eagain_and_empty_reads_while_running() {
+    for (variant, use_fifo_fallback) in [(QcomVariant::Iris, false), (QcomVariant::Rtc6226, true)] {
+        let dev = FakeV4l2::new();
+        dev.dqbuf_enotty.store(use_fifo_fallback, Ordering::SeqCst);
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+        let sys = FakeQcomSysOps::direct(dev.clone());
+        let sink = RecordingEventSink::new();
+        let backend = V4l2QcomBackend::with_deps(variant, dev.clone(), sink.clone(), sys.clone());
+
+        let cfg = StartupConfig {
+            frequency_khz: 101_100,
+            region: StartupRegion::Europe,
+            spacing_khz: 100,
+            stereo: true,
+            soft_mute: true,
+            antenna: 0,
+            auto_af: false,
+        };
+        backend.enable(&cfg).unwrap();
+        sink.take_lines();
+        let sleeps_before = sys.sleep_calls.load(Ordering::SeqCst);
+
+        // Transient EINTR, EAGAIN, EWOULDBLOCK, and empty Ok(0) reads must not terminate the loop.
+        dev.push_event(Err(io::Error::from_raw_os_error(libc::EINTR)));
+        dev.push_event(Err(io::Error::from_raw_os_error(libc::EAGAIN)));
+        dev.push_event(Ok(Vec::new()));
+        dev.push_event(Err(io::Error::from_raw_os_error(libc::EWOULDBLOCK)));
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_TUNE_SUCC]));
+
+        let mut saw_tune = false;
+        for _ in 0..100 {
+            let lines = sink.take_lines();
+            if lines.iter().any(|l| l.contains(r#""frequency":101100"#)) {
+                saw_tune = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(
+            saw_tune,
+            "variant={variant:?} should recover after transient reads"
+        );
+        assert!(
+            sys.sleep_calls.load(Ordering::SeqCst) > sleeps_before,
+            "variant={variant:?} should back off on EAGAIN/empty reads"
+        );
+        assert!(backend.core.enabled.load(Ordering::Acquire));
+
+        // Normal shutdown interrupts the reader with EINTR and must not emit spurious `disabled`.
+        sink.take_lines();
+        backend.shutdown();
+        let shutdown_lines = sink.take_lines();
+        assert!(
+            !shutdown_lines
+                .iter()
+                .any(|l| l.contains(r#""type":"disabled""#)),
+            "variant={variant:?} unexpected disabled during normal shutdown: {shutdown_lines:?}"
+        );
+    }
+}
+
+#[test]
+fn fatal_event_read_during_muted_scan_cleans_up_and_allows_reenable() {
+    for (variant, use_fifo_fallback) in [(QcomVariant::Iris, false), (QcomVariant::Rtc6226, true)] {
+        let dev = FakeV4l2::new();
+        dev.dqbuf_enotty.store(use_fifo_fallback, Ordering::SeqCst);
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+        let sys = FakeQcomSysOps::direct(dev.clone());
+        let sink = RecordingEventSink::new();
+        let backend = V4l2QcomBackend::with_deps(variant, dev.clone(), sink.clone(), sys);
+
+        let cfg = StartupConfig {
+            frequency_khz: 98_500,
+            region: StartupRegion::Europe,
+            spacing_khz: 100,
+            stereo: true,
+            soft_mute: true,
+            antenna: 0,
+            auto_af: false,
+        };
+        backend.enable(&cfg).unwrap();
+        backend.search().unwrap();
+        assert!(backend.core.scan_muted.load(Ordering::Acquire));
+        assert!(
+            backend
+                .core
+                .scan_state
+                .lock()
+                .unwrap()
+                .is_scan_in_progress()
+        );
+        dev.ctrls_written.lock().unwrap().clear();
+        sink.take_lines();
+
+        // Inject fatal EIO during active muted scan.
+        dev.push_event(Err(io::Error::from_raw_os_error(libc::EIO)));
+
+        for _ in 0..100 {
+            if !backend.core.event_thread_running.load(Ordering::Acquire) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(!backend.core.event_thread_running.load(Ordering::Acquire));
+        assert!(!backend.core.enabled.load(Ordering::Acquire));
+        assert!(!backend.core.scan_muted.load(Ordering::Acquire));
+        assert!(!backend.core.scan_state.lock().unwrap().busy());
+        assert!(backend.core.v4l2.fd().is_none());
+        assert!(
+            dev.ctrls_written
+                .lock()
+                .unwrap()
+                .contains(&(v4l2::V4L2_CID_AUDIO_MUTE, protocol::MuteMode::NoMute as i32))
+        );
+
+        let lines = sink.take_lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(r#""type":"search_failed""#)),
+            "variant={variant:?} missing search_failed: {lines:?}"
+        );
+        let disabled_count = lines
+            .iter()
+            .filter(|l| l.contains(r#""type":"disabled""#))
+            .count();
+        assert_eq!(
+            disabled_count, 1,
+            "variant={variant:?} expected exactly one disabled event: {lines:?}"
+        );
+
+        // Safe restart after fatal read failure without self-join or ERR_ALREADY_ENABLED.
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+        backend.enable(&cfg).unwrap();
+        assert!(backend.core.enabled.load(Ordering::Acquire));
+        assert!(backend.is_event_thread_started());
+
+        backend.shutdown();
+    }
+}
+
+#[test]
+fn disable_followed_by_reenable_succeeds_for_iris_and_rtc6226() {
+    for (variant, use_fifo_fallback) in [(QcomVariant::Iris, false), (QcomVariant::Rtc6226, true)] {
+        let dev = FakeV4l2::new();
+        dev.dqbuf_enotty.store(use_fifo_fallback, Ordering::SeqCst);
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+        let sys = FakeQcomSysOps::direct(dev.clone());
+        let sink = RecordingEventSink::new();
+        let backend = V4l2QcomBackend::with_deps(variant, dev.clone(), sink.clone(), sys);
+
+        let cfg = StartupConfig {
+            frequency_khz: 101_100,
+            region: StartupRegion::Europe,
+            spacing_khz: 100,
+            stereo: true,
+            soft_mute: true,
+            antenna: 0,
+            auto_af: false,
+        };
+        backend.enable(&cfg).unwrap();
+        sink.take_lines();
+
+        backend.disable().unwrap();
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_DISABLED]));
+        for _ in 0..100 {
+            if !backend.core.event_thread_running.load(Ordering::Acquire) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let lines = sink.take_lines();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains(r#""type":"disabled""#))
+                .count(),
+            1
+        );
+
+        dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+        backend.enable(&cfg).unwrap();
+        assert!(backend.core.enabled.load(Ordering::Acquire));
+        if variant == QcomVariant::Rtc6226 {
+            assert_eq!(dev.fd_flags.load(Ordering::SeqCst), libc::O_RDWR);
+        }
+
+        backend.shutdown();
+    }
 }

@@ -68,10 +68,14 @@ public final class NativeEventParser {
                 break;
             }
 
+            case "disabled": {
+                callback.onTunerDisabled();
+                break;
+            }
+
             case "enabled":
-            case "disabled":
             case "seek_done": {
-                // Command completion is authoritative for Java enable/disable lifecycle,
+                // Command completion is authoritative for Java enable lifecycle,
                 // and seek frequencies arrive via "state" patches.
                 break;
             }

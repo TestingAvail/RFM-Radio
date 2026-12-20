@@ -862,6 +862,28 @@ public class FMService extends Service implements RadioServiceController, FMEven
         });
     }
 
+    static boolean shouldStopSessionOnNativeDisabled(
+            final boolean destroyed,
+            final boolean sessionActive,
+            @NonNull final TunerStatus status
+    ) {
+        return !destroyed && sessionActive && status == TunerStatus.ENABLED;
+    }
+
+    @Override
+    public void onTunerDisabled() {
+        runOnMainThread(() -> {
+            if (!shouldStopSessionOnNativeDisabled(mDestroyed, mSessionActive, mState.getStatus())) {
+                return;
+            }
+            Log.w(TAG, "Native tuner reported unexpected disabled; stopping playback session");
+            for (final EventListener listener : mEventListeners) {
+                listener.onTunerError("FM tuner stopped unexpectedly");
+            }
+            stopPlaybackSession(false);
+        });
+    }
+
     @Override
     public void onUnexpectedExit(final int exitCode) {
         runOnMainThread(() -> {

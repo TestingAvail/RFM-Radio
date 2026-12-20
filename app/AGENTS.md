@@ -94,6 +94,11 @@ Key flows:
 - Unexpected native exit → `FMEventCallback.onUnexpectedExit(exitCode)` →
   marshaled to main thread in `FMService` → `EventListener.onTunerError(...)` +
   `stopPlaybackSession(false)`.
+- Unexpected native `disabled` (e.g. fatal V4L2 event-read `EIO` while `fmbin`
+  stays alive) → `NativeEventParser` → `FMEventCallback.onTunerDisabled()`
+  (filtered in `NativeTunerController` during explicit `disable()`/`kill()`, and
+  ignored in `FMService` unless `status == ENABLED` so startup rollback does not
+  double-stop) → `EventListener.onTunerError(...)` + `stopPlaybackSession(false)`.
 - `onDestroy()`: tears down any active playback session, ensures
   `mTunerDriver.kill()`, stops and clears `DiagnosticLogCollector`, releases
   `MediaSessionCompat`, unregisters `Storage` and `FavoriteController`
@@ -154,10 +159,10 @@ TERM → KILL by handshake PID). Native stderr is drained to logcat tag `fmbin`
 stdout is protocol JSON only. `NativeEventParser` validates `state` patches
 (frequency > 0, rmssi in [-128, 127], country `[A-Z]{2}`, pty ≥ 0, AF ≥ 0,
 PS/RT trimmed, newlines → spaces) and dispatches `onStatePatch`,
-`onSearchProgress`, `onSearchDone`, `onSearchFailed`, `onSpectrumPoint`, and
-`onSpectrumDone`; `enabled`, `disabled`,
-and `seek_done` are ignored (Java command completion is authoritative for
-enable/disable and seek frequencies arrive via `state` patches).
+`onSearchProgress`, `onSearchDone`, `onSearchFailed`, `onSpectrumPoint`,
+`onSpectrumDone`, and `onTunerDisabled` (`disabled`); `enabled` and `seek_done`
+are ignored (Java command completion is authoritative for enable lifecycle and
+seek frequencies arrive via `state` patches).
 `RtPlusInfo` stores a `Map<String, String>` keyed by RT+ content type names.
 `NativeEventParser` preserves the keys in `rds.rt_plus`, such as `ITEM.TITLE`
 and `INFO.WEATHER`. `RtPlusFields` associates these keys with label resources.
