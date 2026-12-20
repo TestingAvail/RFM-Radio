@@ -82,7 +82,7 @@ describe("fmbin device integration", () => {
         const client = FmbinClient.start({ remotePath: remoteBinaryPath });
         activeClient = client;
 
-        await client.waitForReady();
+        const ready = await client.waitForReady();
 
         const initResp = await client.sendCommand("init");
         assert.equal(initResp.ok, true, initResp.data);
@@ -99,9 +99,11 @@ describe("fmbin device integration", () => {
         const jumpDownResp = await client.sendCommand("jump -1", 10000);
         assert.equal(jumpDownResp.ok, true, jumpDownResp.data);
 
-        for (const mode of ["1", "2", "0"]) {
-            const notchResp = await client.sendCommand(`set_notch_filter ${mode}`, 10000);
-            assert.equal(notchResp.ok, true, notchResp.data);
+        if (ready.backend === "v4l2_qcom" || ready.backend === "hci_qcom") {
+            for (const mode of ["1", "2", "0"]) {
+                const notchResp = await client.sendCommand(`set_notch_filter ${mode}`, 10000);
+                assert.equal(notchResp.ok, true, notchResp.data);
+            }
         }
         const badNotchResp = await client.sendCommand("set_notch_filter 3", 10000);
         assert.equal(badNotchResp.ok, false);

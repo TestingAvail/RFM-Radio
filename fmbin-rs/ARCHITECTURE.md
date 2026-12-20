@@ -832,7 +832,10 @@ in progress) and a single `disabled` event, allowing a clean subsequent
 On RTC6226, `open_device()` clears `O_NONBLOCK` once on `/dev/radio0` before
 starting the event reader (preserving other fd flags and failing closed if
 `fcntl` fails) because the RTC6226 driver rejects `VIDIOC_S_HW_FREQ_SEEK` with
-`-EWOULDBLOCK` on a nonblocking descriptor.
+`-EWOULDBLOCK` on a nonblocking descriptor. RTC6226 also skips no-op `ANTENNA`
+and `AF_JUMP` controls and Qualcomm ODA `RDS_GROUP_MASK`/`RDS_DATA_BUFFER`
+writes (while keeping explicit `RDS_ON`), and logs a diagnostic `G_TUNER` range
+readback after `apply_band()`.
 
 Legacy fields such as `fm_storage` and RT+ tags are shared between the command
 thread and event thread without a mutex. Any lifecycle or concurrency change

@@ -27,6 +27,20 @@ public class TunerDriverCapabilitiesTest {
     }
 
     @Test
+    public void rtc6226BackendDisablesNoOpControlsWhileKeepingSoftMuteAndJapanWide() {
+        final TunerDriver driver = TunerDriver.V4L2_RTC6226;
+        assertTrue(driver.hasKnownCapabilities());
+        assertTrue(driver.supportsSoftMute());
+        assertFalse(driver.supportsNotchFilter());
+        assertFalse(driver.supportsAntenna());
+        assertFalse(driver.supportsAutoAf());
+        assertTrue(driver.supportsJapanWide());
+        assertTrue(driver.supportsStereoDetection());
+        assertFalse(driver.supportsClockTime());
+        assertEquals(95000, driver.getJapanStandardUpperKhz());
+    }
+
+    @Test
     public void exynosBackendDisablesUnsupportedFeaturesAndUsesNarrowJapanBand() {
         final TunerDriver driver = TunerDriver.V4L2_EXYNOS;
         assertTrue(driver.hasKnownCapabilities());

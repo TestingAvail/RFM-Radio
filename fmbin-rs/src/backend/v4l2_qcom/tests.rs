@@ -1072,3 +1072,83 @@ fn disable_followed_by_reenable_succeeds_for_iris_and_rtc6226() {
         backend.shutdown();
     }
 }
+
+#[test]
+fn rtc6226_skips_unsupported_antenna_af_and_oda_controls() {
+    let dev = FakeV4l2::new();
+    dev.dqbuf_enotty.store(true, Ordering::SeqCst);
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let sink = RecordingEventSink::new();
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink.clone(), sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 101_100,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 1,
+        auto_af: true,
+    };
+    backend.enable(&cfg).unwrap();
+
+    let ctrls = dev.ctrls_written.lock().unwrap().clone();
+    assert!(ctrls.contains(&(qcom_controls::V4L2_CTRL_RDS_ON, 1)));
+    assert!(ctrls.contains(&(
+        qcom_controls::V4L2_CTRL_RDS_STANDARD,
+        protocol::RdsSystem::Rds as i32
+    )));
+    assert!(
+        ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_PROC)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_ANTENNA)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_AF_JUMP)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER)
+    );
+
+    // EVT_NEW_ODA must not write Qualcomm RDS_GROUP_MASK on RTC6226.
+    dev.ctrls_written.lock().unwrap().clear();
+    sink.take_lines();
+    dev.push_event(Ok(vec![
+        protocol::TAVARUA_EVT_NEW_ODA,
+        protocol::TAVARUA_EVT_TUNE_SUCC,
+    ]));
+    for _ in 0..50 {
+        if sink
+            .take_lines()
+            .iter()
+            .any(|l| l.contains(r#""frequency":101100"#))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !dev.ctrls_written
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+    );
+
+    backend.shutdown();
+}

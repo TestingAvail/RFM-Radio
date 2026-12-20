@@ -1,5 +1,8 @@
 package com.vlad805.fmradio.service.fm.implementation;
 
+import com.vlad805.fmradio.Storage;
+import com.vlad805.fmradio.enums.TunerDriver;
+
 import java.util.Locale;
 
 final class TunerCommandFormat {
@@ -48,6 +51,50 @@ final class TunerCommandFormat {
                 return "weak";
             }
         }
+    }
+
+    static boolean shouldApplyPreference(final TunerDriver driver, final String key) {
+        if (driver == null || !driver.hasKnownCapabilities() || key == null) {
+            return true;
+        }
+        switch (key) {
+            case Storage.Key.TUNER_SOFT_MUTE:
+                return driver.supportsSoftMute();
+            case Storage.Key.TUNER_NOTCH_FILTER:
+                return driver.supportsNotchFilter();
+            case Storage.Key.TUNER_ANTENNA:
+                return driver.supportsAntenna();
+            case Storage.Key.RDS_AUTO_AF:
+                return driver.supportsAutoAf();
+            default:
+                return true;
+        }
+    }
+
+    static String enable(
+            final TunerDriver driver,
+            final int frequencyKhz,
+            final int regionId,
+            final int spacingId,
+            final boolean stereo,
+            final boolean softMute,
+            final int antenna,
+            final boolean autoAf
+    ) {
+        final boolean known = driver != null && driver.hasKnownCapabilities();
+        final boolean effectiveSoftMute = (!known || driver.supportsSoftMute()) ? softMute : true;
+        final int effectiveAntenna = (!known || driver.supportsAntenna()) ? antenna : 0;
+        final boolean effectiveAutoAf = (!known || driver.supportsAutoAf()) && autoAf;
+
+        return enable(
+                frequencyKhz,
+                regionId,
+                spacingId,
+                stereo,
+                effectiveSoftMute,
+                effectiveAntenna,
+                effectiveAutoAf
+        );
     }
 
     static String enable(

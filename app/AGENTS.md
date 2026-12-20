@@ -136,12 +136,16 @@ Key flows:
   strictly through typed `FMEventCallback` (no broadcasts, no `stopService`).
   `launch()`: root probe, stop any previous session, `killall fmbin-*`, 5 s
   ready handshake, `init` with 10 s timeout. `enable()` sends one atomic
-  `enable` command formatted by `TunerCommandFormat` from preferences
-  (frequency clamped to `BandUtils` band limits) plus any non-default
-  `set_notch_filter` and `set_signal_threshold`. `disable()` sends `disable` (5 s timeout) and then stops
-  the `NativeProcessSession` so no root `fmbin` lingers.
-- `TunerCommandFormat` — package-private command formatter for `regionName`,
-  `spacingKhz`, and the atomic `enable` command.
+  `enable` command formatted by `TunerCommandFormat` for the detected
+  `TunerDriver` (frequency clamped to `BandUtils` band limits, with unsupported
+  preferences sanitized to safe defaults so persisted values never trigger
+  startup rollback) plus any supported non-default `set_notch_filter` and
+  `set_signal_threshold`. `applyPreference()` likewise skips controls
+  unsupported by the detected `TunerDriver`. `disable()` sends `disable` (5 s
+  timeout) and then stops the `NativeProcessSession` so no root `fmbin` lingers.
+- `TunerCommandFormat` — package-private command formatter and capability gate
+  for `regionName`, `spacingKhz`, `shouldApplyPreference`, and the atomic
+  `enable` command.
 - `Request` — command object; default timeout 1000 ms, per-command overrides
   (init 10 s, enable/disable 5 s, seekhw 4 s, jump 1.5 s, searchhw 60 s,
   slimbus 2 s).
@@ -266,7 +270,9 @@ For Qualcomm V4L2, `jump` also updates the displayed frequency through the
   `TunerDriver` capability flags (`hasKnownCapabilities`, `supportsSoftMute`,
   `supportsNotchFilter`, `supportsAntenna`, `supportsAutoAf`,
   `supportsJapanWide`, `supportsStereoDetection`, `supportsClockTime`, `getJapanStandardUpperKhz`);
-  unresolved `NONE` does not disable UI controls.
+  `V4L2_RTC6226` disables no-op `notch_filter`, `antenna`, and `auto_af` controls
+  while keeping `soft_mute`, `power_mode`, `jp_wide`, stereo detection, and AF
+  display; unresolved `NONE` does not disable UI controls.
 - Preference store: standard AndroidX `DefaultSharedPreferences` wrapped by
   typed getters/setters on `Storage.get(context)`; changes reach `FMService`
   via `OnSharedPreferenceChangeListener` (filtered by

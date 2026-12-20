@@ -529,6 +529,16 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_auto_af(&self, enabled: bool) -> BackendResult {
+        if self.core.variant == QcomVariant::Rtc6226 {
+            log_msg!(
+                self.core.log,
+                "af",
+                "RTC6226 AF_JUMP is unsupported (no-op), skipping auto={}",
+                i32::from(enabled)
+            );
+            return Ok(());
+        }
+
         log_msg!(self.core.log, "af", "set auto={}", i32::from(enabled));
 
         if self

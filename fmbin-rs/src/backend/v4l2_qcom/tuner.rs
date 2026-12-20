@@ -37,6 +37,15 @@ impl QcomCore {
     }
 
     pub(super) fn apply_antenna(&self, antenna: u8) -> bool {
+        if self.variant == QcomVariant::Rtc6226 {
+            log_msg!(
+                self.log,
+                "setup",
+                "RTC6226 antenna control is unsupported (no-op), skipping antenna={antenna}"
+            );
+            return true;
+        }
+
         self.v4l2
             .set_ctrl(qcom_controls::V4L2_CTRL_ANTENNA, antenna as i32)
     }
@@ -96,6 +105,29 @@ impl QcomCore {
                         err.raw_os_error()
                     );
                     return false;
+                }
+
+                // Diagnostic readback only: cached driver registers cannot prove RF writes.
+                let mut readback = v4l2::V4l2Tuner {
+                    index: 0,
+                    tuner_type: v4l2::V4L2_TUNER_RADIO,
+                    ..v4l2::V4l2Tuner::default()
+                };
+                match self.v4l2.dev.get_tuner(fd, &mut readback) {
+                    Ok(()) => log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 band readback lower_khz={} upper_khz={} audmode={}",
+                        freq_to_khz(readback.rangelow),
+                        freq_to_khz(readback.rangehigh),
+                        readback.audmode
+                    ),
+                    Err(err) => log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 band readback failed, errno={:?} ({err})",
+                        err.raw_os_error()
+                    ),
                 }
 
                 *self.current_region.lock().unwrap() = region;

@@ -245,12 +245,14 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
   ignored throughout the Java bridge.
 - `enable()`: one atomic
   `enable freq= region= spacing= stereo= soft_mute= antenna= af=` command
-  formatted by `TunerCommandFormat` from preferences (saved frequency clamped
-  to `BandUtils` band limits), followed by non-default `set_notch_filter`
-  and `set_signal_threshold` when configured.
+  formatted by `TunerCommandFormat` for the detected `TunerDriver` (clamping
+  frequency to `BandUtils` band limits and normalizing unsupported preferences
+  to safe defaults to avoid startup rollback), followed by non-default
+  `set_notch_filter` (when `supportsNotchFilter()`) and `set_signal_threshold`.
 - `disable()`: sends `disable` (5 s timeout) and then detaches and stops the
   `NativeProcessSession` on `"NativeTunerStop"` so no root `fmbin` lingers.
-- `applyPreference` maps preferences to `set_spacing`, `set_region`,
+- `applyPreference` checks `TunerCommandFormat.shouldApplyPreference(mDriverKind, key)`
+  before mapping preferences to `set_spacing`, `set_region`,
   `set_stereo`, `set_soft_mute`, `set_notch_filter`, `set_signal_threshold`,
   `set_antenna` (emitting `onInvalidAntennaError()` on `ERR_UNV_ANT`),
   `power_mode`, `auto_af`.
@@ -263,10 +265,11 @@ and `libopusencoder.so` (libopus 1.6.1 and libopusenc 0.3).
   changes. No-op on V4L2 backends.
 - `kill()` → detaches session and runs background graceful stop escalation.
 
-`TunerCommandFormat.java` — package-private command formatter:
+`TunerCommandFormat.java` — package-private command formatter and capability gate:
 - `regionName`: 1→eu, 2→jp, 3→jp_wide, 4→us (default `eu`).
 - `spacingKhz`: 1→50, 2→100, 3→200 (default `100`).
-- `enable(...)`: formats the atomic `enable` command string.
+- `shouldApplyPreference(driver, key)`: filters unsupported controls when `driver.hasKnownCapabilities()`.
+- `enable(...)`: formats the atomic `enable` command string, sanitizing unsupported preferences for the active `TunerDriver`.
 
 ## service/fm/communication/
 

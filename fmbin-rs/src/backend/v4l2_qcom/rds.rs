@@ -2,7 +2,7 @@
 
 use crate::backend::qcom_controls::{self, log_qcom_rds_text};
 use crate::backend::v4l2_qcom::protocol;
-use crate::backend::v4l2_qcom::state::QcomCore;
+use crate::backend::v4l2_qcom::state::{QcomCore, QcomVariant};
 use crate::log_msg;
 use crate::protocol::state::RadioStatePatch;
 use crate::radio::rmssi::format_hex_dump;
@@ -57,30 +57,32 @@ impl QcomCore {
                 return false;
             }
 
-            log_msg!(
-                self.log,
-                "rds",
-                "set raw group mask=0x{:x}",
-                protocol::V4L2_QCOM_RDS_RAW_GROUP_MASK
-            );
-            let mask_ok = self.v4l2.set_ctrl(
-                qcom_controls::V4L2_CTRL_RDS_GROUP_MASK,
-                protocol::V4L2_QCOM_RDS_RAW_GROUP_MASK,
-            );
+            if self.variant != QcomVariant::Rtc6226 {
+                log_msg!(
+                    self.log,
+                    "rds",
+                    "set raw group mask=0x{:x}",
+                    protocol::V4L2_QCOM_RDS_RAW_GROUP_MASK
+                );
+                let mask_ok = self.v4l2.set_ctrl(
+                    qcom_controls::V4L2_CTRL_RDS_GROUP_MASK,
+                    protocol::V4L2_QCOM_RDS_RAW_GROUP_MASK,
+                );
 
-            if !mask_ok {
-                log_msg!(self.log, "rds", "failed to change raw RDS group mask");
-                return false;
-            }
+                if !mask_ok {
+                    log_msg!(self.log, "rds", "failed to change raw RDS group mask");
+                    return false;
+                }
 
-            log_msg!(self.log, "rds", "set raw data buffer=1");
+                log_msg!(self.log, "rds", "set raw data buffer=1");
 
-            if !self
-                .v4l2
-                .set_ctrl(qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER, 1)
-            {
-                log_msg!(self.log, "rds", "failed to change raw RDS data buffer");
-                return false;
+                if !self
+                    .v4l2
+                    .set_ctrl(qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER, 1)
+                {
+                    log_msg!(self.log, "rds", "failed to change raw RDS data buffer");
+                    return false;
+                }
             }
 
             let ps_all = (protocol::V4L2_QCOM_RDS_MASK & protocol::RDS_OPTION_PS_ALL_BIT)

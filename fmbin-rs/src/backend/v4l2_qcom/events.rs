@@ -517,10 +517,12 @@ impl QcomCore {
                     }
                     protocol::TAVARUA_EVT_NEW_ODA => {
                         log_msg!(self.log, "event", "oda_available=1");
-                        self.v4l2.set_ctrl(
-                            V4L2_CTRL_RDS_GROUP_MASK,
-                            protocol::V4L2_QCOM_RDS_1A_GROUP_MASK,
-                        );
+                        if self.variant != QcomVariant::Rtc6226 {
+                            self.v4l2.set_ctrl(
+                                V4L2_CTRL_RDS_GROUP_MASK,
+                                protocol::V4L2_QCOM_RDS_1A_GROUP_MASK,
+                            );
+                        }
                     }
                     protocol::TAVARUA_EVT_NEW_RT_PLUS => {
                         log_msg!(self.log, "event", "rt_plus_available=1");

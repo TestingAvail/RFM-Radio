@@ -1,8 +1,13 @@
 package com.vlad805.fmradio.service.fm.implementation;
 
+import com.vlad805.fmradio.Storage;
+import com.vlad805.fmradio.enums.TunerDriver;
+
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class TunerCommandFormatTest {
     @Test
@@ -15,6 +20,39 @@ public class TunerCommandFormatTest {
                 "enable freq=87500 region=eu spacing=100 stereo=0 soft_mute=1 antenna=0 af=0",
                 TunerCommandFormat.enable(87500, 1, 2, false, true, 0, false)
         );
+    }
+
+    @Test
+    public void sanitizesUnsupportedStartupPreferencesByDriver() {
+        assertEquals(
+                "enable freq=98500 region=eu spacing=100 stereo=1 soft_mute=0 antenna=0 af=0",
+                TunerCommandFormat.enable(TunerDriver.V4L2_RTC6226, 98500, 1, 2, true, false, 1, true)
+        );
+        assertEquals(
+                "enable freq=98500 region=eu spacing=100 stereo=1 soft_mute=1 antenna=0 af=0",
+                TunerCommandFormat.enable(TunerDriver.V4L2_EXYNOS, 98500, 1, 2, true, false, 1, true)
+        );
+        assertEquals(
+                "enable freq=98500 region=eu spacing=100 stereo=1 soft_mute=0 antenna=1 af=1",
+                TunerCommandFormat.enable(TunerDriver.V4L2_QCOM, 98500, 1, 2, true, false, 1, true)
+        );
+        assertEquals(
+                "enable freq=98500 region=eu spacing=100 stereo=1 soft_mute=0 antenna=1 af=1",
+                TunerCommandFormat.enable(TunerDriver.NONE, 98500, 1, 2, true, false, 1, true)
+        );
+    }
+
+    @Test
+    public void gatesPreferenceCommandsByDriverCapabilities() {
+        assertTrue(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_RTC6226, Storage.Key.TUNER_SOFT_MUTE));
+        assertTrue(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_RTC6226, Storage.Key.TUNER_POWER_MODE));
+        assertFalse(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_RTC6226, Storage.Key.TUNER_NOTCH_FILTER));
+        assertFalse(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_RTC6226, Storage.Key.TUNER_ANTENNA));
+        assertFalse(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_RTC6226, Storage.Key.RDS_AUTO_AF));
+
+        assertTrue(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_QCOM, Storage.Key.TUNER_ANTENNA));
+        assertTrue(TunerCommandFormat.shouldApplyPreference(TunerDriver.V4L2_QCOM, Storage.Key.RDS_AUTO_AF));
+        assertTrue(TunerCommandFormat.shouldApplyPreference(TunerDriver.NONE, Storage.Key.TUNER_ANTENNA));
     }
 
     @Test

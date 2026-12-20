@@ -377,6 +377,10 @@ public final class NativeTunerController {
     }
 
     public void applyPreference(final String key, final String value) {
+        if (!TunerCommandFormat.shouldApplyPreference(mDriverKind, key)) {
+            return;
+        }
+
         switch (key) {
             case Storage.Key.TUNER_REGION:
                 sendCommand(new Request("set_region " + TunerCommandFormat.regionName(Utils.parseInt(value))));
@@ -573,6 +577,7 @@ public final class NativeTunerController {
         final String signalThreshold = mStorage.getSignalThreshold();
 
         final String command = TunerCommandFormat.enable(
+                mDriverKind,
                 frequency,
                 region,
                 spacing,
@@ -586,7 +591,10 @@ public final class NativeTunerController {
                 callback.onError(new Error("Failed to enable tuner: " + result));
                 return;
             }
-            if (notchFilter != Storage.DEFAULT_NOTCH_FILTER) {
+            if (
+                    notchFilter != Storage.DEFAULT_NOTCH_FILTER &&
+                    TunerCommandFormat.shouldApplyPreference(mDriverKind, Storage.Key.TUNER_NOTCH_FILTER)
+            ) {
                 applyPreference(Storage.Key.TUNER_NOTCH_FILTER, String.valueOf(notchFilter));
             }
             if (!Storage.DEFAULT_SIGNAL_THRESHOLD.equals(signalThreshold)) {
