@@ -1,10 +1,13 @@
 //! RDS setup controls and V4L2 buffer extraction (PS, RT, AF, raw ECC, RT+, eRT) for [`QcomCore`].
 
+use std::sync::atomic::Ordering;
+
 use crate::backend::qcom_controls::{self, log_qcom_rds_text};
 use crate::backend::v4l2_qcom::protocol;
 use crate::backend::v4l2_qcom::state::{QcomCore, QcomVariant};
 use crate::log_msg;
 use crate::protocol::state::RadioStatePatch;
+use crate::radio::region::get_region_profile;
 use crate::radio::rmssi::format_hex_dump;
 use crate::rds::parser;
 
@@ -134,6 +137,10 @@ impl QcomCore {
         )?;
         log_qcom_rds_text(self.log, "rt", &buf[..bytes], &parsed);
 
+        if parsed.pi != 0 {
+            self.trusted_pi.store(parsed.pi as i32, Ordering::Release);
+        }
+
         let mut patch = RadioStatePatch::empty();
         let mut rt_plus = self.rt_plus.lock().unwrap();
         rt_plus.set_text_payload(&parsed);
@@ -244,27 +251,76 @@ impl QcomCore {
         );
     }
 
-    pub(super) fn extract_rds_af_list(&self) -> Vec<i32> {
+    pub(super) fn extract_rds_af_list(&self) -> Option<Vec<i32>> {
         let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
 
         let Ok(bytes) = self.read_buffer(&mut buf, protocol::TAVARUA_BUF_AF_LIST) else {
-            return Vec::new();
+            return None;
         };
 
         if bytes < 7 {
-            return Vec::new();
+            log_msg!(self.log, "af", "ignoring short AF payload bytes={bytes}");
+            return None;
         }
 
         let Some(af) = parser::parse_rds_af_payload(&buf[..bytes]) else {
             log_msg!(
                 self.log,
                 "af",
-                "invalid list marker={} count={}",
-                buf[4],
-                buf[4]
+                "ignoring malformed AF payload bytes={bytes} count={}",
+                buf[6]
             );
-            return Vec::new();
+            return None;
         };
+
+        if af.current_frequency_khz <= 0 && !af.frequencies_khz.is_empty() {
+            log_msg!(
+                self.log,
+                "af",
+                "ignoring AF list with invalid current_freq={}",
+                af.current_frequency_khz
+            );
+            return None;
+        }
+
+        let expected_freq = self.current_frequency_khz.load(Ordering::Acquire);
+
+        if expected_freq > 0 && af.current_frequency_khz != expected_freq {
+            log_msg!(
+                self.log,
+                "af",
+                "ignoring stale AF list for freq={} (current={expected_freq})",
+                af.current_frequency_khz
+            );
+            return None;
+        }
+
+        if self.variant == QcomVariant::Rtc6226 {
+            let trusted_pi = self.trusted_pi.load(Ordering::Acquire);
+            let af_pi = af.pi_le();
+
+            if trusted_pi > 0 && af_pi != 0 && i32::from(af_pi) != trusted_pi {
+                log_msg!(
+                    self.log,
+                    "af",
+                    "ignoring stale RTC6226 AF list for pi=0x{af_pi:04x} (trusted=0x{trusted_pi:04x})"
+                );
+                return None;
+            }
+
+            let profile = get_region_profile(*self.current_region.lock().unwrap());
+            let lower = profile.lower_frequency_khz as i32;
+            let upper = profile.upper_frequency_khz as i32;
+
+            if af.frequencies_khz.iter().any(|&f| f < lower || f > upper) {
+                log_msg!(
+                    self.log,
+                    "af",
+                    "ignoring malformed RTC6226 AF list with out-of-band entry (band={lower}..={upper})"
+                );
+                return None;
+            }
+        }
 
         log_msg!(
             self.log,
@@ -272,6 +328,6 @@ impl QcomCore {
             "parsed {} frequencies",
             af.frequencies_khz.len()
         );
-        af.frequencies_khz
+        Some(af.frequencies_khz)
     }
 }

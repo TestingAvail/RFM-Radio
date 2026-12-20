@@ -92,15 +92,6 @@ impl QcomCore {
             return Err(io::Error::from_raw_os_error(libc::EINTR));
         }
 
-        let Some(fifo) = Rtc6226Fifo::from_index(index) else {
-            log_msg!(
-                self.log,
-                "v4l2",
-                "RTC6226 FIFO index={index} is unsupported by read() transport"
-            );
-            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
-        };
-
         if !self.rtc6226_read_fallback.load(Ordering::Acquire) {
             match self.read_buffer_dqbuf(buf, index) {
                 Ok(bytes) => return Ok(bytes),
@@ -115,6 +106,15 @@ impl QcomCore {
                 Err(err) => return Err(err),
             }
         }
+
+        let Some(fifo) = Rtc6226Fifo::from_index(index) else {
+            log_msg!(
+                self.log,
+                "v4l2",
+                "RTC6226 FIFO index={index} is unsupported by read() transport"
+            );
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        };
 
         let mut staging = [0u8; protocol::V4L2_BUFFER_SIZE];
 
@@ -178,8 +178,8 @@ impl QcomCore {
 
     /// Currently unused by the active scan flow (`SCAN_NEXT` + `SEEK_COMPLETE`),
     /// kept as a hardware-tested parser in case search-list mode is re-enabled.
-    fn extract_search_station_list(&self) -> Vec<u32> {
-        let mut buf = [0u8; 100];
+    pub(super) fn extract_search_station_list(&self) -> Vec<u32> {
+        let mut buf = [0u8; protocol::V4L2_BUFFER_SIZE];
         let mut tuner = V4l2Tuner::default();
         let tuner_ok = self
             .v4l2
@@ -222,11 +222,16 @@ impl QcomCore {
             return Vec::new();
         }
 
-        let Some(stations) = parser::parse_rds_search_list_payload(
-            &buf[..bytes],
-            parser::RdsSearchListKind::AbsoluteChannels,
-            0,
-        ) else {
+        let (kind, base_khz) = match self.variant {
+            QcomVariant::Rtc6226 => (
+                parser::RdsSearchListKind::RelativeOffsets,
+                lower_limit as i32,
+            ),
+            QcomVariant::Iris => (parser::RdsSearchListKind::AbsoluteChannels, 0),
+        };
+
+        let Some(stations) = parser::parse_rds_search_list_payload(&buf[..bytes], kind, base_khz)
+        else {
             log_msg!(self.log, "search", "parse station list failed");
             return Vec::new();
         };
@@ -269,6 +274,8 @@ impl QcomCore {
         self.unmute_after_scan();
         self.enabled.store(false, Ordering::Release);
         self.power_on_completed.store(false, Ordering::Release);
+        self.current_frequency_khz.store(0, Ordering::Release);
+        self.trusted_pi.store(0, Ordering::Release);
         self.spectrum_cancel.store(true, Ordering::Release);
         self.spectrum_tune_cond.notify_all();
         self.storage.lock().unwrap().state = FmTunerState::Off;
@@ -364,6 +371,8 @@ impl QcomCore {
                         self.scan_state.lock().unwrap().reset();
                         self.scan_muted.store(false, Ordering::Release);
                         self.enabled.store(false, Ordering::Release);
+                        self.current_frequency_khz.store(0, Ordering::Release);
+                        self.trusted_pi.store(0, Ordering::Release);
                         self.spectrum_cancel.store(true, Ordering::Release);
                         self.spectrum_tune_cond.notify_all();
                         self.storage.lock().unwrap().state = FmTunerState::Off;
@@ -382,6 +391,11 @@ impl QcomCore {
                         }
 
                         let freq = self.read_frequency_khz();
+                        if freq > 0 {
+                            self.current_frequency_khz
+                                .store(freq as i32, Ordering::Release);
+                        }
+                        self.trusted_pi.store(0, Ordering::Release);
                         let (seek_completed, in_scan) = {
                             let mut scan = self.scan_state.lock().unwrap();
                             let completed = scan.on_tune(freq as i32);
@@ -465,6 +479,9 @@ impl QcomCore {
                     }
                     protocol::TAVARUA_EVT_NEW_PS_RDS => {
                         if let Some((pi, pty, ps)) = self.extract_program_service() {
+                            if pi != 0 {
+                                self.trusted_pi.store(pi as i32, Ordering::Release);
+                            }
                             let mut patch = RadioStatePatch::empty();
                             patch.ps = Some(ps);
                             patch.pi = Some(format!("{pi:x}"));
@@ -499,17 +516,18 @@ impl QcomCore {
                         );
                     }
                     protocol::TAVARUA_EVT_NEW_AF_LIST => {
-                        let list = self.extract_rds_af_list();
-                        let formatted = format_frequency_list_khz(&list);
-                        log_msg!(
-                            self.log,
-                            "af",
-                            "result count={} frequencies_khz={formatted}",
-                            list.len()
-                        );
-                        let mut patch = RadioStatePatch::empty();
-                        patch.af_khz = Some(list);
-                        self.sink.send_radio_state_patch(&patch);
+                        if let Some(list) = self.extract_rds_af_list() {
+                            let formatted = format_frequency_list_khz(&list);
+                            log_msg!(
+                                self.log,
+                                "af",
+                                "result count={} frequencies_khz={formatted}",
+                                list.len()
+                            );
+                            let mut patch = RadioStatePatch::empty();
+                            patch.af_khz = Some(list);
+                            self.sink.send_radio_state_patch(&patch);
+                        }
                     }
                     protocol::TAVARUA_EVT_RDS_AVAIL => log_msg!(self.log, "event", "rds_sync=1"),
                     protocol::TAVARUA_EVT_RDS_NOT_AVAIL => {

@@ -53,16 +53,50 @@ fn parses_ps_and_rt_with_ebu_latin_and_padding() {
 fn parses_af_and_search_lists() {
     let mut af_buf = Vec::new();
     af_buf.extend_from_slice(&101_100u32.to_le_bytes());
-    af_buf.extend_from_slice(&0x7756u16.to_be_bytes());
+    af_buf.extend_from_slice(&0x7756u16.to_le_bytes());
     af_buf.push(2);
     af_buf.extend_from_slice(&88_500u32.to_le_bytes());
     af_buf.extend_from_slice(&104_300u32.to_le_bytes());
 
     let af = parse_rds_af_payload(&af_buf).unwrap();
     assert_eq!(af.current_frequency_khz, 101_100);
+    assert_eq!(af.pi_le(), 0x7756);
+    assert_eq!(af.pi_be(), 0x5677);
     assert_eq!(af.frequencies_khz, vec![88_500, 104_300]);
 
-    // Relative offsets (Helium): lower=87500, offset 20 -> 88500, offset 272 -> 101100.
+    // Valid empty AF list (count == 0) is accepted so callers can clear stale AFs.
+    let mut empty_af = Vec::new();
+    empty_af.extend_from_slice(&101_100u32.to_le_bytes());
+    empty_af.extend_from_slice(&0x7756u16.to_le_bytes());
+    empty_af.push(0);
+    let parsed_empty = parse_rds_af_payload(&empty_af).unwrap();
+    assert_eq!(parsed_empty.current_frequency_khz, 101_100);
+    assert!(parsed_empty.frequencies_khz.is_empty());
+
+    // Malformed AF lists: short header, truncated entries, count > 50, zero/overflow freq.
+    assert!(parse_rds_af_payload(&empty_af[..6]).is_none());
+    assert!(parse_rds_af_payload(&af_buf[..af_buf.len() - 1]).is_none());
+
+    let mut too_many_af = vec![0u8; 7 + 51 * 4];
+    too_many_af[0..4].copy_from_slice(&101_100u32.to_le_bytes());
+    too_many_af[6] = 51;
+    assert!(parse_rds_af_payload(&too_many_af).is_none());
+
+    let mut zero_entry_af = Vec::new();
+    zero_entry_af.extend_from_slice(&101_100u32.to_le_bytes());
+    zero_entry_af.extend_from_slice(&0x7756u16.to_le_bytes());
+    zero_entry_af.push(1);
+    zero_entry_af.extend_from_slice(&0u32.to_le_bytes());
+    assert!(parse_rds_af_payload(&zero_entry_af).is_none());
+
+    let mut overflow_entry_af = Vec::new();
+    overflow_entry_af.extend_from_slice(&101_100u32.to_le_bytes());
+    overflow_entry_af.extend_from_slice(&0x7756u16.to_le_bytes());
+    overflow_entry_af.push(1);
+    overflow_entry_af.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(parse_rds_af_payload(&overflow_entry_af).is_none());
+
+    // Relative offsets (Helium / RTC6226): lower=87500, offset 20 -> 88500, offset 272 -> 101100.
     let rel: &[u8] = &[2, 0x00, 20, 0x01, 0x10];
     let list =
         parse_rds_search_list_payload(rel, RdsSearchListKind::RelativeOffsets, 87_500).unwrap();
@@ -73,6 +107,29 @@ fn parses_af_and_search_lists() {
     let abs: &[u8] = &[1, 0x06, 0xD6];
     let list = parse_rds_search_list_payload(abs, RdsSearchListKind::AbsoluteChannels, 0).unwrap();
     assert_eq!(list.frequencies_khz, vec![87_500]);
+
+    // Truncated and oversized search lists must be rejected in both formats.
+    assert!(
+        parse_rds_search_list_payload(&[2, 0x00, 20], RdsSearchListKind::RelativeOffsets, 87_500)
+            .is_none()
+    );
+    assert!(
+        parse_rds_search_list_payload(&[2, 0x06, 0xD6], RdsSearchListKind::AbsoluteChannels, 0)
+            .is_none()
+    );
+    assert!(
+        parse_rds_search_list_payload(&[1, 0x06], RdsSearchListKind::AbsoluteChannels, 0).is_none()
+    );
+    let mut oversized_search = vec![0u8; 1 + 21 * 2];
+    oversized_search[0] = 21;
+    assert!(
+        parse_rds_search_list_payload(
+            &oversized_search,
+            RdsSearchListKind::RelativeOffsets,
+            87_500
+        )
+        .is_none()
+    );
 }
 
 #[test]

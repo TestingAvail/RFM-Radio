@@ -177,7 +177,19 @@ pub struct RdsTextPayload {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RdsAfList {
     pub current_frequency_khz: i32,
+    /// Raw 2-byte PI field from payload bytes `[4..6]` (endianness is driver-specific).
+    pub pi_bytes: [u8; 2],
     pub frequencies_khz: Vec<i32>,
+}
+
+impl RdsAfList {
+    pub const fn pi_le(&self) -> u16 {
+        u16::from_le_bytes(self.pi_bytes)
+    }
+
+    pub const fn pi_be(&self) -> u16 {
+        u16::from_be_bytes(self.pi_bytes)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -275,24 +287,34 @@ pub fn parse_rds_af_payload(payload: &[u8]) -> Option<RdsAfList> {
 
     let count = payload[6] as usize;
 
-    if count == 0 || count > MAX_RDS_AF_COUNT {
+    if count > MAX_RDS_AF_COUNT {
         return None;
     }
 
-    if payload.len() < AF_METADATA_SIZE + count * AF_ENTRY_SIZE {
+    let required_len = AF_METADATA_SIZE.checked_add(count.checked_mul(AF_ENTRY_SIZE)?)?;
+
+    if payload.len() < required_len {
         return None;
     }
 
-    let current_frequency_khz = read_le32(payload, 0)? as i32;
+    let current_frequency_khz = i32::try_from(read_le32(payload, 0)?).ok()?;
+    let pi_bytes = [payload[4], payload[5]];
     let mut frequencies_khz = Vec::with_capacity(count);
 
     for i in 0..count {
         let offset = AF_METADATA_SIZE + i * AF_ENTRY_SIZE;
-        frequencies_khz.push(read_le32(payload, offset)? as i32);
+        let freq = i32::try_from(read_le32(payload, offset)?).ok()?;
+
+        if freq <= 0 {
+            return None;
+        }
+
+        frequencies_khz.push(freq);
     }
 
     Some(RdsAfList {
         current_frequency_khz,
+        pi_bytes,
         frequencies_khz,
     })
 }
@@ -307,20 +329,27 @@ pub fn parse_rds_search_list_payload(
     }
 
     let reported_count = payload[0] as usize;
-    let available = (payload.len() - 1) / SEARCH_ENTRY_SIZE;
-    let count = reported_count.min(MAX_RDS_SEARCH_COUNT).min(available);
 
-    let mut frequencies_khz = Vec::with_capacity(count);
+    if reported_count > MAX_RDS_SEARCH_COUNT {
+        return None;
+    }
 
-    for i in 0..count {
+    let required_len = 1usize.checked_add(reported_count.checked_mul(SEARCH_ENTRY_SIZE)?)?;
+
+    if payload.len() < required_len {
+        return None;
+    }
+
+    let mut frequencies_khz = Vec::with_capacity(reported_count);
+
+    for i in 0..reported_count {
         let offset = 1 + i * SEARCH_ENTRY_SIZE;
         let raw = rds_read_be16(payload, offset)? as i32;
+        let delta = raw.checked_mul(RDS_SEARCH_CHANNEL_STEP_KHZ)?;
 
         let freq = match kind {
-            RdsSearchListKind::RelativeOffsets => {
-                lower_frequency_khz + raw * RDS_SEARCH_CHANNEL_STEP_KHZ
-            }
-            RdsSearchListKind::AbsoluteChannels => raw * RDS_SEARCH_CHANNEL_STEP_KHZ,
+            RdsSearchListKind::RelativeOffsets => lower_frequency_khz.checked_add(delta)?,
+            RdsSearchListKind::AbsoluteChannels => delta,
         };
 
         frequencies_khz.push(freq);

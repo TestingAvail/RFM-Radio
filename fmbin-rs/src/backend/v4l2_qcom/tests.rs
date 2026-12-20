@@ -95,6 +95,7 @@ struct FakeV4l2 {
     seeks: Mutex<Vec<v4l2::V4l2HwFreqSeek>>,
     events: Mutex<(VecDeque<io::Result<Vec<u8>>>, bool)>,
     events_cv: std::sync::Condvar,
+    buffers: Mutex<HashMap<usize, VecDeque<io::Result<Vec<u8>>>>>,
     sinr_value: Mutex<Option<i32>>,
     tuner_signal: AtomicI32,
     tuner_rxsubchans: AtomicI32,
@@ -119,6 +120,7 @@ impl FakeV4l2 {
             seeks: Mutex::new(Vec::new()),
             events: Mutex::new((VecDeque::new(), false)),
             events_cv: std::sync::Condvar::new(),
+            buffers: Mutex::new(HashMap::new()),
             sinr_value: Mutex::new(Some(14)),
             tuner_signal: AtomicI32::new((-72i8) as u8 as i32),
             tuner_rxsubchans: AtomicI32::new(v4l2::V4L2_TUNER_SUB_STEREO as i32),
@@ -139,6 +141,15 @@ impl FakeV4l2 {
         let mut guard = self.events.lock().unwrap();
         guard.0.push_back(evt);
         self.events_cv.notify_all();
+    }
+
+    fn push_buffer(&self, index: usize, payload: io::Result<Vec<u8>>) {
+        self.buffers
+            .lock()
+            .unwrap()
+            .entry(index)
+            .or_default()
+            .push_back(payload);
     }
 
     fn wake_waiters(&self) {
@@ -254,9 +265,29 @@ impl V4l2Device for FakeV4l2 {
         Ok(())
     }
 
-    fn dqbuf(&self, _fd: i32, _buf_type: u32, _index: u32, dst: &mut [u8]) -> io::Result<usize> {
+    fn dqbuf(&self, _fd: i32, _buf_type: u32, index: u32, dst: &mut [u8]) -> io::Result<usize> {
         if self.dqbuf_enotty.load(Ordering::SeqCst) {
             return Err(io::Error::from_raw_os_error(libc::ENOTTY));
+        }
+
+        if index as usize != protocol::TAVARUA_BUF_EVENTS {
+            let next = self
+                .buffers
+                .lock()
+                .unwrap()
+                .get_mut(&(index as usize))
+                .and_then(VecDeque::pop_front);
+            return match next {
+                Some(Ok(bytes)) => {
+                    if bytes.len() > dst.len() {
+                        return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+                    }
+                    dst[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                Some(Err(e)) => Err(e),
+                None => Err(io::Error::from_raw_os_error(libc::EAGAIN)),
+            };
         }
 
         let mut guard = self.events.lock().unwrap();
@@ -267,6 +298,9 @@ impl V4l2Device for FakeV4l2 {
 
         match guard.0.pop_front() {
             Some(Ok(bytes)) => {
+                if bytes.len() > dst.len() {
+                    return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+                }
                 dst[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len())
             }
@@ -282,9 +316,30 @@ impl V4l2Device for FakeV4l2 {
     fn read_rtc6226_fifo(
         &self,
         _fd: i32,
-        _fifo: v4l2::Rtc6226Fifo,
+        fifo: v4l2::Rtc6226Fifo,
         dst: &mut [u8; 256],
     ) -> io::Result<usize> {
+        let index = fifo.as_selector();
+        if index != protocol::TAVARUA_BUF_EVENTS {
+            let next = self
+                .buffers
+                .lock()
+                .unwrap()
+                .get_mut(&index)
+                .and_then(VecDeque::pop_front);
+            return match next {
+                Some(Ok(bytes)) => {
+                    if bytes.len() > dst.len() {
+                        return Ok(bytes.len());
+                    }
+                    dst[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                Some(Err(e)) => Err(e),
+                None => Err(io::Error::from_raw_os_error(libc::EAGAIN)),
+            };
+        }
+
         let mut guard = self.events.lock().unwrap();
 
         while guard.0.is_empty() && !guard.1 {
@@ -293,6 +348,9 @@ impl V4l2Device for FakeV4l2 {
 
         match guard.0.pop_front() {
             Some(Ok(bytes)) => {
+                if bytes.len() > dst.len() {
+                    return Ok(bytes.len());
+                }
                 dst[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len())
             }
@@ -879,6 +937,115 @@ fn iris_preserves_nonblocking_mode() {
 }
 
 #[test]
+fn rtc6226_fifo_read_accepts_full_256_byte_payload_and_rejects_overflow() {
+    let dev = FakeV4l2::new();
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let sink = RecordingEventSink::new();
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+    backend.init().unwrap();
+    backend
+        .core
+        .rtc6226_read_fallback
+        .store(true, Ordering::SeqCst);
+
+    let full_payload: Vec<u8> = (0u8..=255).collect();
+    dev.push_buffer(protocol::TAVARUA_BUF_RAW_RDS, Ok(full_payload.clone()));
+    let mut dst = [0u8; protocol::V4L2_BUFFER_SIZE];
+    let n = backend
+        .core
+        .read_buffer(&mut dst, protocol::TAVARUA_BUF_RAW_RDS)
+        .unwrap();
+    assert_eq!(n, 256);
+    assert_eq!(&dst[..], full_payload.as_slice());
+
+    // Caller buffer smaller than returned payload must fail with EMSGSIZE.
+    dev.push_buffer(protocol::TAVARUA_BUF_RAW_RDS, Ok(vec![0xAA; 129]));
+    let mut small = [0u8; 128];
+    let err = backend
+        .core
+        .read_buffer(&mut small, protocol::TAVARUA_BUF_RAW_RDS)
+        .unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(libc::EMSGSIZE));
+
+    backend.shutdown();
+}
+
+#[test]
+fn rtc6226_skips_unsupported_antenna_af_and_oda_controls() {
+    let dev = FakeV4l2::new();
+    dev.dqbuf_enotty.store(true, Ordering::SeqCst);
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
+    let sys = FakeQcomSysOps::direct(dev.clone());
+    let sink = RecordingEventSink::new();
+    let backend = V4l2QcomBackend::with_deps(QcomVariant::Rtc6226, dev.clone(), sink, sys);
+
+    let cfg = StartupConfig {
+        frequency_khz: 101_100,
+        region: StartupRegion::Europe,
+        spacing_khz: 100,
+        stereo: true,
+        soft_mute: true,
+        antenna: 1,
+        auto_af: true,
+    };
+    backend.enable(&cfg).unwrap();
+
+    let ctrls = dev.ctrls_written.lock().unwrap().clone();
+    assert!(ctrls.contains(&(qcom_controls::V4L2_CTRL_RDS_ON, 1)));
+    assert!(ctrls.contains(&(
+        qcom_controls::V4L2_CTRL_RDS_STANDARD,
+        protocol::RdsSystem::Rds as i32
+    )));
+    assert!(
+        ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_PROC)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_ANTENNA)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_AF_JUMP)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+    );
+    assert!(
+        !ctrls
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER)
+    );
+
+    // EVT_NEW_ODA must not write Qualcomm RDS_GROUP_MASK on RTC6226.
+    dev.ctrls_written.lock().unwrap().clear();
+    dev.push_event(Ok(vec![
+        protocol::TAVARUA_EVT_NEW_ODA,
+        protocol::TAVARUA_EVT_TUNE_SUCC,
+    ]));
+    for _ in 0..50 {
+        if backend.core.current_frequency_khz.load(Ordering::Acquire) == 101_100 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !dev.ctrls_written
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+    );
+
+    backend.shutdown();
+}
+
+#[test]
 fn event_loop_retries_eintr_eagain_and_empty_reads_while_running() {
     for (variant, use_fifo_fallback) in [(QcomVariant::Iris, false), (QcomVariant::Rtc6226, true)] {
         let dev = FakeV4l2::new();
@@ -1074,7 +1241,7 @@ fn disable_followed_by_reenable_succeeds_for_iris_and_rtc6226() {
 }
 
 #[test]
-fn rtc6226_skips_unsupported_antenna_af_and_oda_controls() {
+fn rtc6226_af_list_rejects_stale_and_malformed_and_clears_on_valid_empty() {
     let dev = FakeV4l2::new();
     dev.dqbuf_enotty.store(true, Ordering::SeqCst);
     dev.push_event(Ok(vec![protocol::TAVARUA_EVT_RADIO_READY]));
@@ -1088,67 +1255,157 @@ fn rtc6226_skips_unsupported_antenna_af_and_oda_controls() {
         spacing_khz: 100,
         stereo: true,
         soft_mute: true,
-        antenna: 1,
-        auto_af: true,
+        antenna: 0,
+        auto_af: false,
     };
     backend.enable(&cfg).unwrap();
-
-    let ctrls = dev.ctrls_written.lock().unwrap().clone();
-    assert!(ctrls.contains(&(qcom_controls::V4L2_CTRL_RDS_ON, 1)));
-    assert!(ctrls.contains(&(
-        qcom_controls::V4L2_CTRL_RDS_STANDARD,
-        protocol::RdsSystem::Rds as i32
-    )));
-    assert!(
-        ctrls
-            .iter()
-            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_PROC)
-    );
-    assert!(
-        !ctrls
-            .iter()
-            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_ANTENNA)
-    );
-    assert!(
-        !ctrls
-            .iter()
-            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_AF_JUMP)
-    );
-    assert!(
-        !ctrls
-            .iter()
-            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
-    );
-    assert!(
-        !ctrls
-            .iter()
-            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_DATA_BUFFER)
-    );
-
-    // EVT_NEW_ODA must not write Qualcomm RDS_GROUP_MASK on RTC6226.
-    dev.ctrls_written.lock().unwrap().clear();
     sink.take_lines();
-    dev.push_event(Ok(vec![
-        protocol::TAVARUA_EVT_NEW_ODA,
-        protocol::TAVARUA_EVT_TUNE_SUCC,
-    ]));
-    for _ in 0..50 {
-        if sink
-            .take_lines()
+
+    let build_af = |freq_khz: u32, pi_le: u16, entries: &[u32]| {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&freq_khz.to_le_bytes());
+        buf.extend_from_slice(&pi_le.to_le_bytes());
+        buf.push(entries.len() as u8);
+        for &f in entries {
+            buf.extend_from_slice(&f.to_le_bytes());
+        }
+        buf
+    };
+
+    // Establish trusted PI = 0x7756 on 101.1 MHz via PS.
+    let ps_raw: Vec<u8> = vec![
+        1, 10, 0x77, 0x56, 0, b'R', b'A', b'D', b'I', b'O', b' ', b' ', b' ',
+    ];
+    dev.push_buffer(protocol::TAVARUA_BUF_PS_RDS, Ok(ps_raw));
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_PS_RDS]));
+
+    // 1. Valid AF list matches freq and LE PI -> published.
+    dev.push_buffer(
+        protocol::TAVARUA_BUF_AF_LIST,
+        Ok(build_af(101_100, 0x7756, &[88_500, 104_300])),
+    );
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_AF_LIST]));
+
+    // 2. Malformed (truncated) AF -> ignored (must NOT publish empty af[]).
+    let mut truncated = build_af(101_100, 0x7756, &[88_500]);
+    truncated.pop();
+    dev.push_buffer(protocol::TAVARUA_BUF_AF_LIST, Ok(truncated));
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_AF_LIST]));
+
+    // 3. Stale PI mismatch -> ignored.
+    dev.push_buffer(
+        protocol::TAVARUA_BUF_AF_LIST,
+        Ok(build_af(101_100, 0x1234, &[90_100])),
+    );
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_AF_LIST]));
+
+    // 4. Out-of-band entry (stale af_info2 corruption) -> ignored.
+    dev.push_buffer(
+        protocol::TAVARUA_BUF_AF_LIST,
+        Ok(build_af(101_100, 0x7756, &[66_000])),
+    );
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_AF_LIST]));
+
+    // Wait for valid AF to be emitted.
+    let mut all_lines = Vec::new();
+    for _ in 0..100 {
+        all_lines.extend(sink.take_lines());
+        if all_lines
             .iter()
-            .any(|l| l.contains(r#""frequency":101100"#))
+            .any(|l| l.contains(r#""af":[88500,104300]"#))
         {
             break;
         }
         thread::sleep(Duration::from_millis(5));
     }
+    // Give event thread a moment to drain the 3 rejected AF events too.
+    thread::sleep(Duration::from_millis(30));
+    all_lines.extend(sink.take_lines());
+
     assert!(
-        !dev.ctrls_written
-            .lock()
-            .unwrap()
+        all_lines
             .iter()
-            .any(|&(id, _)| id == qcom_controls::V4L2_CTRL_RDS_GROUP_MASK)
+            .any(|l| l.contains(r#""af":[88500,104300]"#)),
+        "expected valid AF list: {all_lines:?}"
     );
+    assert!(
+        !all_lines.iter().any(|l| l.contains(r#""af":[]"#)),
+        "malformed/stale AF must not clear valid AF: {all_lines:?}"
+    );
+    assert!(!all_lines.iter().any(|l| l.contains("90100")));
+    assert!(!all_lines.iter().any(|l| l.contains("66000")));
+
+    // 5. Retune to 98.5 MHz: stale AF for 101.1 MHz is ignored, then valid empty AF for 98.5 clears.
+    backend.set_frequency(98_500).unwrap();
+    dev.push_buffer(
+        protocol::TAVARUA_BUF_AF_LIST,
+        Ok(build_af(101_100, 0x7756, &[88_500])),
+    );
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_AF_LIST]));
+    dev.push_buffer(
+        protocol::TAVARUA_BUF_AF_LIST,
+        Ok(build_af(98_500, 0x0000, &[])),
+    );
+    dev.push_event(Ok(vec![protocol::TAVARUA_EVT_NEW_AF_LIST]));
+
+    let mut retune_lines = Vec::new();
+    for _ in 0..100 {
+        retune_lines.extend(sink.take_lines());
+        if retune_lines.iter().any(|l| l.contains(r#""af":[]"#)) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        retune_lines.iter().any(|l| l.contains(r#""af":[]"#)),
+        "valid empty AF for new frequency must clear AF: {retune_lines:?}"
+    );
+    assert!(!retune_lines.iter().any(|l| l.contains("88500")));
 
     backend.shutdown();
+}
+
+#[test]
+fn search_station_list_uses_offsets_on_rtc6226_and_absolute_on_iris() {
+    // RTC6226 via DQBUF (FIFO 0): big-endian 50 kHz offsets from 87500 kHz.
+    let dev_rtc = FakeV4l2::new();
+    let backend_rtc = V4l2QcomBackend::with_deps(
+        QcomVariant::Rtc6226,
+        dev_rtc.clone(),
+        RecordingEventSink::new(),
+        FakeQcomSysOps::direct(dev_rtc.clone()),
+    );
+    backend_rtc.init().unwrap();
+    // count=2: offset 20 -> 88500, offset 272 -> 101100.
+    dev_rtc.push_buffer(
+        protocol::TAVARUA_BUF_SEARCH_LIST,
+        Ok(vec![2, 0x00, 20, 0x01, 0x10]),
+    );
+    assert_eq!(
+        backend_rtc.core.extract_search_station_list(),
+        vec![88_500, 101_100]
+    );
+    // Truncated search list must be rejected.
+    dev_rtc.push_buffer(protocol::TAVARUA_BUF_SEARCH_LIST, Ok(vec![2, 0x00, 20]));
+    assert!(backend_rtc.core.extract_search_station_list().is_empty());
+    backend_rtc.shutdown();
+
+    // Iris: big-endian absolute 50 kHz channels (1750 -> 87500, 2022 -> 101100).
+    let dev_iris = FakeV4l2::new();
+    let backend_iris = V4l2QcomBackend::with_deps(
+        QcomVariant::Iris,
+        dev_iris.clone(),
+        RecordingEventSink::new(),
+        FakeQcomSysOps::direct(dev_iris.clone()),
+    );
+    backend_iris.init().unwrap();
+    dev_iris.push_buffer(
+        protocol::TAVARUA_BUF_SEARCH_LIST,
+        Ok(vec![2, 0x06, 0xD6, 0x07, 0xE6]),
+    );
+    assert_eq!(
+        backend_iris.core.extract_search_station_list(),
+        vec![87_500, 101_100]
+    );
+    backend_iris.shutdown();
 }

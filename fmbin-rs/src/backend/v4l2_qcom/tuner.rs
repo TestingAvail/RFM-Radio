@@ -177,6 +177,11 @@ impl QcomCore {
             return false;
         }
 
+        // Update expected frequency and drop trusted PI immediately so any
+        // queued AF list from the previous station is rejected as stale.
+        self.current_frequency_khz
+            .store(frequency_khz as i32, Ordering::Release);
+        self.trusted_pi.store(0, Ordering::Release);
         log_msg!(
             self.log,
             "tune",

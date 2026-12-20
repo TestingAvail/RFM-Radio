@@ -338,6 +338,10 @@ pub(super) struct QcomCore {
     pub(super) disabled_notified: AtomicBool,
     pub(super) thread_running: AtomicBool,
     pub(super) event_thread_running: AtomicBool,
+    /// Last tuned or requested frequency in kHz, used to reject stale AF lists after retune.
+    pub(super) current_frequency_khz: AtomicI32,
+    /// Last trusted RDS PI code (`0` when unknown/reset), used to reject stale RTC6226 AF lists.
+    pub(super) trusted_pi: AtomicI32,
     /// Monotonic timestamp (ms) until which signal polling pauses after a tune/jump (`METRIC_SETTLE_MS`).
     pub(super) metric_resume_at_ms: AtomicU64,
     /// Latched to `false` once `V4L2_CTRL_IRIS_SINR` fails so polling falls back to RMSSI only.
@@ -393,6 +397,8 @@ impl QcomCore {
             disabled_notified: AtomicBool::new(false),
             thread_running: AtomicBool::new(false),
             event_thread_running: AtomicBool::new(false),
+            current_frequency_khz: AtomicI32::new(0),
+            trusted_pi: AtomicI32::new(0),
             metric_resume_at_ms: AtomicU64::new(0),
             sinr_supported: AtomicBool::new(true),
             extended_signal_info: AtomicBool::new(false),

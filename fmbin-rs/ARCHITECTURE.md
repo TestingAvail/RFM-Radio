@@ -834,8 +834,12 @@ starting the event reader (preserving other fd flags and failing closed if
 `fcntl` fails) because the RTC6226 driver rejects `VIDIOC_S_HW_FREQ_SEEK` with
 `-EWOULDBLOCK` on a nonblocking descriptor. RTC6226 also skips no-op `ANTENNA`
 and `AF_JUMP` controls and Qualcomm ODA `RDS_GROUP_MASK`/`RDS_DATA_BUFFER`
-writes (while keeping explicit `RDS_ON`), and logs a diagnostic `G_TUNER` range
-readback after `apply_band()`.
+writes (while keeping explicit `RDS_ON`), prefers `VIDIOC_DQBUF` (including
+FIFO 0 search lists) before latching `read()` fallback on `ENOTTY` with a
+256-byte staging buffer, logs a diagnostic `G_TUNER` range readback after
+`apply_band()`, and validates AF lists against tuned frequency, trusted LE PI,
+and current region bounds (publishing valid empty `count == 0` lists to clear
+while ignoring malformed or stale payloads).
 
 Legacy fields such as `fm_storage` and RT+ tags are shared between the command
 thread and event thread without a mutex. Any lifecycle or concurrency change
