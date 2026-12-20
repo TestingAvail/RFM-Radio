@@ -1,4 +1,6 @@
-use crate::radio::region::get_region_profile;
+use crate::radio::region::{
+    MAX_SUPPORTED_FREQUENCY_KHZ, MIN_SUPPORTED_FREQUENCY_KHZ, get_region_profile,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupRegion {
@@ -172,7 +174,10 @@ pub fn parse_startup_config<S: AsRef<str>>(args: &[S]) -> Result<StartupConfig, 
                 }
 
                 let freq = parse_strict_i32(value)
-                    .filter(|&f| (76_000..=108_000).contains(&f))
+                    .filter(|&f| {
+                        (MIN_SUPPORTED_FREQUENCY_KHZ as i32..=MAX_SUPPORTED_FREQUENCY_KHZ as i32)
+                            .contains(&f)
+                    })
                     .ok_or("invalid freq")?;
                 frequency_khz = Some(freq as u32);
             }

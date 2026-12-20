@@ -120,7 +120,7 @@ Commands:
 - `enable` is strict — exactly seven unique `name=value` parameters in any order:
   `enable freq=<kHz> region=<eu|us|jp|jp_wide> spacing=<50|100|200> stereo=<0|1> soft_mute=<0|1> antenna=<0..255> af=<0|1>`
   Invalid or out-of-region parameters return `ERR_IVD_CFG`.
-- Other numeric arguments use standard `str::trim().parse::<i32>()` with a per-command fallback on parse failure.
+- All other commands also validate arity, types, and ranges strictly (returning `ERR_IVD_FRQ` when required arguments are missing and `ERR_IVD_CFG` on malformed values, unexpected trailing tokens, or out-of-range numbers): booleans accept `0`/`1`/`false`/`true`, `power_mode` accepts `low`/`normal`, `jump`/`seekhw` accept `-1`/`1`, `setfreq` requires a frequency within `76000..=108000` kHz, `set_antenna` requires `0..=255`, `set_volume` requires `0..=15`, and `set_force_use` requires two non-negative integers.
 
 Events:
 - `state` partial patches (`frequency`, `stereo`, `rmssi`, `sinr`, `rds.{ps,rt,pi,country,pty,ptyn,ct,tp,ta,ms,af,rt_plus}`) — deduplicated in `StdioEventSink` (`RadioStateCache`) against last published values.

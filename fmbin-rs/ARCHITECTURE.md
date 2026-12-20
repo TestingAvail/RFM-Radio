@@ -271,22 +271,22 @@ NUL behavior.
 | `disable` | Turn receiver off | `ok` |
 | `shutdown` | Clean up the backend and exit the command loop (alias: `exit`) | `ok` |
 | `setfreq <kHz>` | Tune to absolute frequency | `ok` |
-| `jump <direction>` | Move one configured spacing step | Numeric frequency |
-| `seekhw <direction>` | Begin hardware seek | `ok` |
-| `power_mode <low|other>` | Set low or normal power | `ok` |
-| `set_stereo <0|1>` | Select mono/stereo mode | `ok` |
-| `set_soft_mute <0|1>` | Enable or disable weak-signal attenuation | `ok` |
-| `set_notch_filter <0|1|2>` | Set hardware notch filter (0=auto, 1=low, 2=high) | `ok` |
+| `jump <-1\|1>` | Move one configured spacing step | Numeric frequency |
+| `seekhw <-1\|1>` | Begin hardware seek | `ok` |
+| `power_mode <low\|normal>` | Set low or normal power | `ok` |
+| `set_stereo <0\|1\|false\|true>` | Select mono/stereo mode | `ok` |
+| `set_soft_mute <0\|1\|false\|true>` | Enable or disable weak-signal attenuation | `ok` |
+| `set_notch_filter <0\|1\|2>` | Set hardware notch filter (0=auto, 1=low, 2=high) | `ok` |
 | `set_signal_threshold <very_weak\|weak\|strong\|very_strong>` | Set seek/scan sensitivity preset (Qualcomm HCI writes `SIGNAL_TH` 0..3 and `SINR` 0/3/8/16 dB; Qualcomm V4L2 writes `SINR_THRESHOLD` 0/3/8/16 dB first and falls back to legacy `SIGNAL_TH` 0..3 if unsupported; RTC6226 writes `SIGNAL_TH` 4/8/16/24 dBµV; S610 maps to unsigned RSSI byte 151/156/160/166) | `ok` |
-| `set_volume <0..15>` | Set hardware FM gain (`V4L2_CID_AUDIO_VOLUME` on Exynos; no-op elsewhere, immediate response without 300 ms delay) | `ok` |
-| `set_force_use <usage> <config>` | Call `android::AudioSystem::setForceUse(usage, config)` as root via `libaudioclient.so`/`libmedia.so` when app lacks `MODIFY_AUDIO_ROUTING` (immediate response) | `ok` |
-| `set_antenna <value>` | Select antenna | `ok` |
+| `set_volume <0..15>` | Set hardware FM gain (`V4L2_CID_AUDIO_VOLUME` on Exynos; no-op elsewhere) | `ok` |
+| `set_force_use <usage> <config>` | Call `android::AudioSystem::setForceUse(usage, config)` as root via `libaudioclient.so`/`libmedia.so` when app lacks `MODIFY_AUDIO_ROUTING` | `ok` |
+| `set_antenna <0..255>` | Select antenna | `ok` |
 | `set_region <name>` | Change region and clamp current tune if needed | `ok` |
-| `set_spacing <50|100|200>` | Change channel spacing | `ok` |
+| `set_spacing <50\|100\|200>` | Change channel spacing | `ok` |
 | `searchhw` | Begin full station search | `ok` |
 | `search_cancel` | Cancel active search | `ok` |
-| `auto_af <0|1>` | Toggle automatic AF jump | `ok` |
-| `slimbus <0|1>` | Toggle `hci_qcom` audio transport; no-op success on V4L2 backends | `ok` |
+| `auto_af <0\|1\|false\|true>` | Toggle automatic AF jump | `ok` |
+| `slimbus <0\|1\|false\|true>` | Toggle `hci_qcom` audio transport; no-op success on V4L2 backends | `ok` |
 
 While the tuner is enabled, the native command loop requests signal metrics from the
 selected backend every two seconds. Qualcomm V4L2 reads `VIDIOC_G_TUNER.signal`
@@ -298,16 +298,21 @@ The `enable` parser is strict. It requires exactly seven unique named parameters
 rejects unknown or duplicate keys, validates booleans, spacing, antenna, and
 region, and requires the initial frequency to be inside the selected region.
 
-Most other numeric commands use `parse_int_arg()` (`str::parse::<i32>()` with
-fallback). Runtime `setfreq` does not validate against the current band, and
-runtime antenna does not enforce the startup parser's `0..255` range.
+All command arguments are validated strictly before touching the backend:
+missing required arguments return `ERR_IVD_FRQ`, while malformed numbers,
+unexpected trailing arguments, or out-of-range values return `ERR_IVD_CFG`
+(no silent fallback to defaults such as volume 15 or mono). `setfreq` requires
+a frequency within the supported `76000..=108000` kHz band, `jump`/`seekhw`
+require `-1` or `1`, `power_mode` requires `low` or `normal`, boolean controls
+accept `0`/`1`/`false`/`true`, `set_antenna` enforces `0..=255`, `set_volume`
+enforces `0..=15`, and `set_force_use` enforces two non-negative integers.
 
 Common textual errors include:
 
 | Error | Meaning |
 | --- | --- |
-| `ERR_IVD_FRQ` | Missing command argument |
-| `ERR_IVD_CFG` | Invalid complete config, region, or spacing; also an invalid `set_soft_mute`, `set_notch_filter`, or `set_signal_threshold` argument |
+| `ERR_IVD_FRQ` | Missing required command argument |
+| `ERR_IVD_CFG` | Malformed, extra, or out-of-range command argument or invalid startup config |
 | `ERR_UNK_CMD` | Empty or unknown command |
 | `ERR_UNSUPPORTED` | No backend or unsupported device |
 | `ERR_FAILED` | Generic backend operation failure |

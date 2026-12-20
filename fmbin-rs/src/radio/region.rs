@@ -1,5 +1,9 @@
 use crate::radio::config::StartupRegion;
 
+/// Global supported FM frequency bounds across all configured regions (76..108 MHz).
+pub const MIN_SUPPORTED_FREQUENCY_KHZ: u32 = 76_000;
+pub const MAX_SUPPORTED_FREQUENCY_KHZ: u32 = 108_000;
+
 pub const FM_EMPHASIS_75_US: i32 = 0;
 pub const FM_EMPHASIS_50_US: i32 = 1;
 

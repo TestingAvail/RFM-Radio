@@ -202,12 +202,68 @@ fn command_router_validates_and_dispatches() {
     let invalid_cases = [
         ("   ", "ERR_UNK_CMD"),
         ("unknown", "ERR_UNK_CMD"),
+        ("init extra", "ERR_IVD_CFG"),
+        ("disable extra", "ERR_IVD_CFG"),
+        ("shutdown extra", "ERR_IVD_CFG"),
+        ("exit extra", "ERR_IVD_CFG"),
+        ("searchhw extra", "ERR_IVD_CFG"),
+        ("search_cancel extra", "ERR_IVD_CFG"),
+        ("setfreq", "ERR_IVD_FRQ"),
+        ("setfreq abc", "ERR_IVD_CFG"),
+        ("setfreq 0", "ERR_IVD_CFG"),
+        ("setfreq 101", "ERR_IVD_CFG"),
+        ("setfreq 75999", "ERR_IVD_CFG"),
+        ("setfreq 108001", "ERR_IVD_CFG"),
+        ("setfreq -100", "ERR_IVD_CFG"),
+        ("setfreq +101100", "ERR_IVD_CFG"),
+        ("setfreq 101100 extra", "ERR_IVD_CFG"),
         ("jump", "ERR_IVD_FRQ"),
+        ("jump abc", "ERR_IVD_CFG"),
+        ("jump 0", "ERR_IVD_CFG"),
+        ("jump 2", "ERR_IVD_CFG"),
+        ("jump +1", "ERR_IVD_CFG"),
+        ("jump 1 extra", "ERR_IVD_CFG"),
+        ("seekhw", "ERR_IVD_FRQ"),
+        ("seekhw abc", "ERR_IVD_CFG"),
+        ("seekhw 0", "ERR_IVD_CFG"),
+        ("seekhw -2", "ERR_IVD_CFG"),
+        ("seekhw 1 extra", "ERR_IVD_CFG"),
+        ("power_mode", "ERR_IVD_FRQ"),
+        ("power_mode invalid", "ERR_IVD_CFG"),
+        ("power_mode low extra", "ERR_IVD_CFG"),
+        ("set_stereo", "ERR_IVD_FRQ"),
+        ("set_stereo invalid", "ERR_IVD_CFG"),
+        ("set_stereo 2", "ERR_IVD_CFG"),
+        ("set_stereo 1 extra", "ERR_IVD_CFG"),
+        ("set_antenna", "ERR_IVD_FRQ"),
+        ("set_antenna abc", "ERR_IVD_CFG"),
+        ("set_antenna -1", "ERR_IVD_CFG"),
+        ("set_antenna 256", "ERR_IVD_CFG"),
+        ("set_antenna 0 extra", "ERR_IVD_CFG"),
+        ("auto_af", "ERR_IVD_FRQ"),
+        ("auto_af invalid", "ERR_IVD_CFG"),
+        ("auto_af 2", "ERR_IVD_CFG"),
+        ("slimbus", "ERR_IVD_FRQ"),
+        ("slimbus invalid", "ERR_IVD_CFG"),
+        ("set_volume", "ERR_IVD_FRQ"),
+        ("set_volume abc", "ERR_IVD_CFG"),
+        ("set_volume -1", "ERR_IVD_CFG"),
+        ("set_volume 16", "ERR_IVD_CFG"),
+        ("set_volume +5", "ERR_IVD_CFG"),
+        ("set_volume 7 extra", "ERR_IVD_CFG"),
         ("set_force_use 1", "ERR_IVD_FRQ"),
+        ("set_force_use abc 0", "ERR_IVD_CFG"),
+        ("set_force_use 1 def", "ERR_IVD_CFG"),
+        ("set_force_use -1 0", "ERR_IVD_CFG"),
+        ("set_force_use 1 -1", "ERR_IVD_CFG"),
+        ("set_force_use 1 0 extra", "ERR_IVD_CFG"),
         ("enable freq=98500", "ERR_IVD_CFG"),
         ("set_region xx", "ERR_IVD_CFG"),
+        ("set_region eu extra", "ERR_IVD_CFG"),
         ("set_spacing 75", "ERR_IVD_CFG"),
+        ("set_spacing 100 extra", "ERR_IVD_CFG"),
         ("set_soft_mute 1 extra", "ERR_IVD_CFG"),
+        ("set_soft_mute invalid", "ERR_IVD_CFG"),
         ("set_notch_filter 3", "ERR_IVD_CFG"),
         ("set_signal_threshold", "ERR_IVD_CFG"),
         ("set_signal_threshold 1", "ERR_IVD_CFG"),
@@ -231,7 +287,7 @@ fn command_router_validates_and_dispatches() {
     assert!(!res.ok);
     assert_eq!(res.data, "ERR_UNSUPPORTED");
 
-    // Jump, volume, signal threshold, force_use.
+    // Jump, volume, booleans, power_mode, antenna, signal threshold, force_use.
     let stub = StubBackend::new();
     let host = MockHost {
         backend: Some(&stub),
@@ -239,6 +295,39 @@ fn command_router_validates_and_dispatches() {
     let res = route_command("  jump   -1 ", &host);
     assert!(res.ok);
     assert_eq!(res.data, "98700");
+
+    for cmd in [
+        "setfreq 101100",
+        "seekhw 1",
+        "seekhw -1",
+        "power_mode low",
+        "power_mode normal",
+        "set_stereo 0",
+        "set_stereo 1",
+        "set_stereo false",
+        "set_stereo true",
+        "auto_af 0",
+        "auto_af 1",
+        "auto_af false",
+        "auto_af true",
+        "slimbus 0",
+        "slimbus 1",
+        "slimbus false",
+        "slimbus true",
+        "set_soft_mute 0",
+        "set_soft_mute 1",
+        "set_soft_mute false",
+        "set_soft_mute true",
+        "extended_signal_info 0",
+        "extended_signal_info 1",
+        "extended_signal_info false",
+        "extended_signal_info true",
+        "set_antenna 0",
+        "set_antenna 255",
+    ] {
+        let res = route_command(cmd, &host);
+        assert!(res.ok, "expected ok for `{cmd}`, got {:?}", res.data);
+    }
 
     let res = route_command("set_volume 7", &host);
     assert!(res.ok);
