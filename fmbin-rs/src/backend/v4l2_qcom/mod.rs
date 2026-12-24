@@ -323,6 +323,24 @@ impl Backend for V4l2QcomBackend {
         }
     }
 
+    fn set_volume(&self, volume: i32) -> BackendResult {
+        if self.core.variant != QcomVariant::Rtc6226 {
+            // Preserve the existing no-op behavior for legacy Qualcomm V4L2 devices.
+            return Ok(());
+        }
+
+        if self.core.is_busy() || !(0..=15).contains(&volume) {
+            return Err(ERR_FAILED);
+        }
+
+        log_msg!(self.core.log, "audio", "set RTC6226 volume={volume}");
+        if self.core.v4l2.set_ctrl(crate::sys::v4l2::V4L2_CID_AUDIO_VOLUME, volume) {
+            Ok(())
+        } else {
+            Err(ERR_FAILED)
+        }
+    }
+
     fn set_stereo(&self, enabled: bool) -> BackendResult {
         log_msg!(self.core.log, "audio", "set stereo={}", i32::from(enabled));
 
