@@ -324,7 +324,7 @@ impl Backend for V4l2QcomBackend {
     }
 
     fn set_volume(&self, volume: i32) -> BackendResult {
-        if self.core.variant != QcomVariant::Rtc6226 {
+        if self.core.variant != crate::backend::v4l2_qcom::state::QcomVariant::Rtc6226 {
             // Preserve the existing no-op behavior for legacy Qualcomm V4L2 devices.
             return Ok(());
         }
