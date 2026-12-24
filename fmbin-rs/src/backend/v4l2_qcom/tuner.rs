@@ -107,27 +107,39 @@ impl QcomCore {
                     return false;
                 }
 
-                // Diagnostic readback only: cached driver registers cannot prove RF writes.
+                // Validate the state reported by the driver. This detects a stale or
+                // partially-applied V4L2 configuration, but does not prove RF register writes.
                 let mut readback = v4l2::V4l2Tuner {
                     index: 0,
                     tuner_type: v4l2::V4L2_TUNER_RADIO,
                     ..v4l2::V4l2Tuner::default()
                 };
-                match self.v4l2.dev.get_tuner(fd, &mut readback) {
-                    Ok(()) => log_msg!(
-                        self.log,
-                        "v4l2",
-                        "RTC6226 band readback lower_khz={} upper_khz={} audmode={}",
-                        freq_to_khz(readback.rangelow),
-                        freq_to_khz(readback.rangehigh),
-                        readback.audmode
-                    ),
-                    Err(err) => log_msg!(
+                if let Err(err) = self.v4l2.dev.get_tuner(fd, &mut readback) {
+                    log_msg!(
                         self.log,
                         "v4l2",
                         "RTC6226 band readback failed, errno={:?} ({err})",
                         err.raw_os_error()
-                    ),
+                    );
+                    return false;
+                }
+
+                if readback.rangelow != tuner.rangelow
+                    || readback.rangehigh != tuner.rangehigh
+                    || readback.audmode != tuner.audmode
+                {
+                    log_msg!(
+                        self.log,
+                        "v4l2",
+                        "RTC6226 reported tuner state mismatch: requested low={} high={} audmode={}, reported low={} high={} audmode={}",
+                        tuner.rangelow,
+                        tuner.rangehigh,
+                        tuner.audmode,
+                        readback.rangelow,
+                        readback.rangehigh,
+                        readback.audmode
+                    );
+                    return false;
                 }
 
                 *self.current_region.lock().unwrap() = region;
